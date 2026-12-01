@@ -1,0 +1,9 @@
+-- AlterTable
+ALTER TABLE "Source" ADD COLUMN     "lastError" TEXT;
+
+-- AlterTable
+ALTER TABLE "Category" ADD COLUMN     "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+
+-- AlterTable
+ALTER TABLE "Channel" ADD COLUMN     "lastSeenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+

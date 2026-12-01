@@ -1,0 +1,13 @@
+{
+  "name": "tv-tender-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end browser checks for TV Tender (separate install so the app image doesn't carry these tools).",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "embedded-postgres": "17.5.0-beta.15",
+    "playwright": "1.49.1"
+  }
+}

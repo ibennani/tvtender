@@ -1,0 +1,484 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+enum SourceType {
+  XTREAM
+  M3U
+}
+
+enum SyncType {
+  CHANNELS
+  EPG
+}
+
+enum SyncStatus {
+  RUNNING
+  OK
+  ERROR
+}
+
+// ---------- Accounts ----------
+
+/// A user without a passwordHash is "managed": the admin runs everything for them (sources, TV
+/// logins) and they can't sign in to the website. Email is optional for them.
+model User {
+  id                  String     @id @default(cuid())
+  email               String?    @unique
+  name                String?
+  passwordHash        String?
+  lastLoginAt         DateTime?
+  role                Role       @default(USER)
+  disabled            Boolean    @default(false)
+  /// When false, only an admin can add/edit this user's Xtream sources.
+  canManageOwnSources Boolean    @default(true)
+  /// At most one group per person; null = no group. Deleting a group leaves its people ungrouped.
+  groupId             String?
+  group               UserGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  profiles     Profile[]
+  sessions     Session[]
+  sources      Source[]
+  playerLogins PlayerLogin[]
+  auditLogs    AuditLog[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  /// sha256 of the cookie token; the raw token is never stored.
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profileId String?
+  profile   Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  userAgent String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Profile {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  avatar    String?
+  pinHash   String?
+  isKids    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  sessions          Session[]
+  favorites         ProfileFavorite[]
+  allowedCategories ProfileCategoryAllow[]
+
+  @@index([userId])
+}
+
+// ---------- Sources ("playlists" in the UI): owned by one user, or unassigned ----------
+
+model Source {
+  id                String     @id @default(cuid())
+  /// Null = unassigned: in the admin pool, synced as usual, but no players until it is given to someone.
+  ownerUserId       String?
+  owner             User?      @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  name              String
+  /// Admin-only free text (account number, renewal date, who pays…). Never shown to the owner or players.
+  notes             String?
+  /// XTREAM: username/password + SourceUrl mirrors. M3U: one playlist URL (playlistUrlEnc).
+  type              SourceType @default(XTREAM)
+  /// M3U only: the playlist URL, encrypted (it usually contains credentials).
+  playlistUrlEnc    String?
+  username          String
+  /// AES-256-GCM encrypted with APP_SECRET (see src/lib/crypto.ts).
+  passwordEnc       String
+  enabled           Boolean    @default(true)
+  maxConnections    Int?
+  expiresAt         DateTime?
+  lastSyncAt        DateTime?
+  /// When the provider was last contacted (sync, test, hourly check or "Check now"), success or not.
+  lastCheckedAt     DateTime?
+  /// Last connection/sync error shown in the admin UI; cleared on success.
+  lastError         String?
+  /// When true, categories that first appear in a sync start hidden (keeps a curated list curated).
+  hideNewCategories Boolean    @default(false)
+  /// Fixes copied from a previous playlist, waiting for this one's channels to load (see src/lib/carry-fixes.ts).
+  pendingFixes      Json?
+  /// When true, library/guide logos are used even when the provider sends its own.
+  preferFreeLogos   Boolean    @default(false)
+  /// Set when visible channels change; the scheduler then refreshes the guide early.
+  guideRequestedAt  DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  urls         SourceUrl[]
+  categories   Category[]
+  channels     Channel[]
+  epgSources   EpgSource[]
+  syncLogs     SyncLog[]
+  playerLogins PlayerLogin[]
+
+  @@index([ownerUserId])
+}
+
+/// Providers rotate domains, so a source has several base URLs tried in priority order.
+model SourceUrl {
+  id        String    @id @default(cuid())
+  sourceId  String
+  source    Source    @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  url       String
+  priority  Int       @default(0)
+  lastOkAt  DateTime?
+  lastError String?
+
+  @@unique([sourceId, url])
+}
+
+model Category {
+  id         String   @id @default(cuid())
+  sourceId   String
+  source     Source   @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  extId      String
+  name       String
+  sortOrder  Int      @default(0)
+  hidden     Boolean  @default(false)
+  /// Set on every sync; categories the provider dropped are deleted after a successful sync.
+  lastSeenAt DateTime @default(now())
+
+  channels      Channel[]
+  profileAllows ProfileCategoryAllow[]
+
+  @@unique([sourceId, extId])
+}
+
+model Channel {
+  id             String    @id @default(cuid())
+  sourceId       String
+  source         Source    @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  categoryId     String?
+  category       Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  /// The provider's id for the stream (Xtream stream_id, or a hash of the M3U URL). Can change.
+  streamId       Int
+  /// The id players see (stream_id in player_api, /live/... URLs). Stays the same when the provider
+  /// re-ids a channel: the sync re-links the new provider id to this row (see relinkChannels).
+  hubId          Int
+  /// M3U sources only: the stream URL from the playlist, encrypted (it usually contains credentials).
+  streamUrlEnc   String?
+  name           String
+  displayName    String?
+  /// Logo URL from the provider. All logo fields are hotlinked URLs: no image is stored or served here.
+  logo           String?
+  /// Matched logo from the tv-logo/tv-logos library on GitHub (set at guide refresh).
+  libraryLogo    String?
+  /// Matched logo link from the iptv-org channel database (set at guide refresh).
+  orgLogo        String?
+  /// Icon of the matched guide channel (set at guide refresh).
+  guideLogo      String?
+  /// Team logo for single-team NFL/MLB/NBA/NHL channels (set at guide refresh). Wins over the logos above.
+  teamLogo       String?
+  /// Set by the admin: a URL, or "none" for no logo. Wins over everything else.
+  logoOverride   String?
+  epgChannelId   String?
+  /// Manual guide match set by an admin; wins over epgChannelId.
+  epgOverride    String?
+  number         Int?
+  sortOrder      Int       @default(0)
+  hidden         Boolean   @default(false)
+  tvArchive      Boolean   @default(false)
+  tvArchiveDays  Int?
+  /// Set on every sync; channels the provider dropped are deleted after a successful sync.
+  lastSeenAt     DateTime  @default(now())
+  /// Guide match chosen by the guide refresh (src/lib/epg): an xmltv id in feed epgMatchFeedId.
+  epgMatch       String?
+  epgMatchFeedId String?
+  /// How it was matched: manual | provider | name | sibling | callsign
+  epgMatchHow    String?
+
+  favorites      ProfileFavorite[]
+  playerChannels PlayerChannel[]
+
+  @@unique([sourceId, streamId])
+  @@unique([sourceId, hubId])
+  @@index([sourceId, categoryId])
+  @@index([epgChannelId])
+}
+
+// ---------- Guide ----------
+
+/// sourceId set = that provider's own xmltv.php; sourceId null = global feed added by an admin.
+model EpgSource {
+  id           String    @id @default(cuid())
+  name         String
+  url          String?
+  sourceId     String?
+  source       Source?   @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  priority     Int       @default(0)
+  enabled      Boolean   @default(true)
+  lastSyncAt   DateTime?
+  lastError    String?
+  /// From the last successful refresh: channels with upcoming programmes / programmes stored (matched channels only).
+  channelCount Int       @default(0)
+  programCount Int       @default(0)
+  /// Latest programme end in the feed's last download: how far ahead its guide data reaches.
+  dataUntil    DateTime?
+
+  programs Program[]
+  channels EpgChannel[]
+}
+
+/// Channel list of a guide feed, used for matching. Replaced on every refresh.
+model EpgChannel {
+  id          String    @id @default(cuid())
+  epgSourceId String
+  epgSource   EpgSource @relation(fields: [epgSourceId], references: [id], onDelete: Cascade)
+  xmltvId     String
+  name        String
+  icon        String?
+
+  @@unique([epgSourceId, xmltvId])
+}
+
+model Program {
+  id           BigInt    @id @default(autoincrement())
+  epgSourceId  String
+  epgSource    EpgSource @relation(fields: [epgSourceId], references: [id], onDelete: Cascade)
+  epgChannelId String
+  start        DateTime
+  stop         DateTime
+  title        String
+  description  String?
+  subTitle     String?
+  /// The feed's categories joined with " | ", e.g. "Sports | Hockey".
+  category     String?
+  /// Bits from the feed: 1 previously shown (rerun), 2 premiere/new, 4 live. See xmltv.ts.
+  flags        Int       @default(0)
+
+  @@index([epgSourceId, epgChannelId, start])
+  @@index([stop])
+}
+
+// ---------- Profiles ----------
+
+model ProfileFavorite {
+  profileId String
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  channelId String
+  channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([profileId, channelId])
+}
+
+/// Categories a profile shows. With ~900 provider categories, a profile starts with none
+/// selected and picks the ones it wants.
+model ProfileCategoryAllow {
+  profileId  String
+  profile    Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, categoryId])
+}
+
+// ---------- Output & ops ----------
+
+/// Per-user M3U/XMLTV/Xtream-style output for external players (streams still go provider -> user).
+/// Xtream-style login this server issues for TiviMate/Smarters etc. One login = one source, so
+/// provider stream IDs and guide IDs pass through unchanged. Video never goes through this server:
+/// /live/... answers with a redirect to the provider.
+model PlayerLogin {
+  id            String          @id @default(cuid())
+  userId        String
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sourceId      String
+  source        Source          @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  /// Label, e.g. "Living room TiviMate".
+  name          String
+  username      String          @unique
+  /// Encrypted (not hashed) so the owner/admin can view it again to set up another device.
+  passwordEnc   String
+  createdAt     DateTime        @default(now())
+  lastUsedAt    DateTime?
+  /// User-Agent of the app's own requests (login, channel list, guide), e.g. "TiviMate/5.1".
+  lastUserAgent String?
+  revokedAt     DateTime?
+  /// Activity (see src/lib/activity.ts). IP and country are the most recent only, never a history.
+  lastIp        String?
+  lastCountry   String?
+  /// User-Agent of stream requests; often the device's video player rather than the app.
+  lastPlayerUa  String?
+  lastPlayAt    DateTime?
+  lastChannel   String?
+  lastListAt    DateTime?
+  lastGuideAt   DateTime?
+  /// Raise an alert when this device hasn't connected for AlertSettings.idleDays. Off for spare devices.
+  idleAlerts    Boolean         @default(true)
+  /// True: the TV gets only its own channel list (PlayerChannel) instead of the playlist's visible channels.
+  customList    Boolean         @default(false)
+  events        PlayerEvent[]
+  channels      PlayerChannel[]
+
+  @@index([userId])
+  @@index([sourceId])
+}
+
+enum PlayerEventKind {
+  PLAY
+  LIST
+  GUIDE
+}
+
+/// Recent player activity per login: channel starts and playlist/guide downloads. Pruned to 30 days
+/// and 200 rows per login. Never holds passwords or IPs.
+model PlayerEvent {
+  id      String          @id @default(cuid())
+  loginId String
+  login   PlayerLogin     @relation(fields: [loginId], references: [id], onDelete: Cascade)
+  at      DateTime        @default(now())
+  kind    PlayerEventKind
+  /// PLAY: channel name at the time (channels can be renamed or removed later).
+  channel String?
+  country String?
+
+  @@index([loginId, at])
+}
+
+enum AlertKind {
+  SOURCE_ERROR
+  GUIDE_FAILING
+  EXPIRING
+  IDLE_DEVICE
+  MIRROR_DOWN
+}
+
+/// Admin alerts (src/lib/alerts.ts). One row per problem: opened when first detected, updated while it
+/// lasts, resolved automatically when it clears. `key` identifies the problem (e.g. "idle:<loginId>").
+model Alert {
+  id         String    @id @default(cuid())
+  key        String
+  kind       AlertKind
+  title      String
+  detail     String?
+  /// Admin page to fix it from.
+  href       String?
+  openedAt   DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  resolvedAt DateTime?
+
+  @@index([key, resolvedAt])
+  @@index([resolvedAt, openedAt])
+}
+
+/// Alert rules, edited on Admin -> Alerts. A single row (id 1); until it is first saved the defaults apply.
+model AlertSettings {
+  id               Int      @id @default(1)
+  sourceErrors     Boolean  @default(true)
+  /// A provider must stay down this long before it alerts (one failed check isn't an alert).
+  sourceGraceHours Int      @default(2)
+  guideFailing     Boolean  @default(true)
+  /// Failed guide refreshes in a row.
+  guideFailures    Int      @default(2)
+  expiring         Boolean  @default(true)
+  expiryDays       Int      @default(7)
+  mirrorDown       Boolean  @default(true)
+  idleDevices      Boolean  @default(true)
+  idleDays         Int      @default(3)
+  updatedAt        DateTime @updatedAt
+}
+
+model SyncLog {
+  id         String     @id @default(cuid())
+  sourceId   String
+  source     Source     @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  type       SyncType
+  status     SyncStatus @default(RUNNING)
+  startedAt  DateTime   @default(now())
+  finishedAt DateTime?
+  message    String?
+  stats      Json?
+
+  @@index([sourceId, startedAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorUserId String?
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  action      String
+  target      String?
+  details     Json?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// Admin → Sports settings (one row, id 1).
+model SportsSettings {
+  id            Int      @id @default(1)
+  /// Event channels matching a scheduled game get its real start time and team names in the TV guide.
+  eventGuide    Boolean  @default(false)
+  /// Favourite pro teams, "NFL|tb" (league and ESPN logo code); listed first on the Sports page.
+  favoriteTeams String[] @default([])
+  updatedAt     DateTime @updatedAt
+}
+
+/// One channel on a player's own channel list (see src/lib/channel-list.ts), at most 400 per player.
+/// Name and category are kept so a channel the provider drops (channelId set null) shows as missing,
+/// and so the list can be matched to another playlist's channels by name.
+model PlayerChannel {
+  id           String      @id @default(cuid())
+  loginId      String
+  login        PlayerLogin @relation(fields: [loginId], references: [id], onDelete: Cascade)
+  channelId    String?
+  channel      Channel?    @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  /// 0-based place in the list; the TV's channel number is position + 1.
+  position     Int
+  /// The heading this channel sits under (the TV's category); null = before any heading.
+  group        String?
+  name         String
+  categoryName String?
+
+  @@unique([loginId, position])
+  @@index([channelId])
+}
+
+/// Admin-made group of people, e.g. Family or Friends. Only for organising the admin pages.
+model UserGroup {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  users     User[]
+}
+
+/// Guide settings (single row, id 1), on Admin → Settings. Null = use the server's env value (GUIDE_DAYS, LOGO_LIBRARY).
+model GuideSettings {
+  id          Int      @id @default(1)
+  /// The admin's own words the matcher skips in channel and feed names (on top of the built-in HD/4K/VIP…).
+  ignoreWords String[] @default([])
+  /// Days of guide kept ahead, 1–14.
+  guideDays   Int?
+  /// Fallback logos from the tv-logos library on GitHub.
+  logoLibrary Boolean?
+  updatedAt   DateTime @updatedAt
+}
+
+/// First-run setup: the one-time code printed in the log when there's no user yet (row id 1).
+/// Only its SHA-256 is stored. Deleted once the first admin is created.
+model SetupCode {
+  id        Int      @id @default(1)
+  codeHash  String
+  createdAt DateTime @default(now())
+}

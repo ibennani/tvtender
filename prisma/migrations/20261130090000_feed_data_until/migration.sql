@@ -1,0 +1,1 @@
+ALTER TABLE "EpgSource" ADD COLUMN "dataUntil" TIMESTAMP(3);

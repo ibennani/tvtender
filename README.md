@@ -1,0 +1,277 @@
+# TV Tender
+
+Look after other people's TVs from one place. TV Tender is a self-hosted manager for IPTV subscriptions you
+already pay for: add each person's Xtream Codes or M3U subscription once, pick the categories they actually
+watch, fix up the TV guide, and give every TV its own login for TiviMate, IPTV Smarters or any other Xtream
+Codes player. When something changes, you change it on your server, and nobody has to touch their TV.
+
+It was built for running the TVs of family members who live elsewhere (parents, grandparents) without
+talking anyone through a settings menu on the phone.
+
+**Video never goes through your server.** Players ask TV Tender for the channel list and guide; when they start
+a channel they get a redirect and stream straight from the provider. A Raspberry Pi or a 1 GB VPS is plenty.
+
+![Admin home: everyone's TVs at a glance](site/img/home.png)
+
+> [!IMPORTANT]
+> **TV Tender does not host, provide, sell or link to any IPTV service, channels, streams or content.**
+> It's management software only: it organises subscriptions you already have from a provider of your choice.
+> The project has no affiliation with any provider and includes no playlists, server addresses or logins.
+> You're responsible for making sure your subscriptions and how you use them are legal where you live and
+> allowed by your provider's terms. See [Disclaimer](#disclaimer).
+
+## Install
+
+You need a Linux machine that stays on (a small VPS, a home server, a Raspberry Pi 4 or 5) with
+[Docker](https://docs.docker.com/engine/install/) and its Compose plugin. Then:
+
+```sh
+curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install.sh | sh
+```
+
+The installer ([read it first](install/install.sh) if you like) works only inside `~/tvtender`. It downloads
+the compose file, writes `.env` with freshly generated secrets, starts TV Tender and prints something like:
+
+```
+TV Tender is running.
+  Open:        http://192.168.1.10:3100/setup
+  Setup code:  K7QF-2M9X
+```
+
+Open that address, enter the setup code with your email and a password, and you're the admin. The code works
+once; if you lose it, `cd ~/tvtender && docker compose logs app | grep "Setup code"` shows it again.
+
+It asks one question: a domain for HTTPS. There are three ways in:
+
+| | When | How |
+| --- | --- | --- |
+| **Home network** | the server and the TVs are in the same house | press Enter at the question. TV Tender is on `http://<server-ip>:3100` |
+| **Built-in HTTPS** | TVs in other homes reach it over the internet | point a domain's DNS at the server, free ports 80 and 443, and type the domain. A certificate is fetched and renewed for you |
+| **Your own reverse proxy** | you already run Caddy, nginx, Traefik… on this host | set `COMPOSE_PROFILES=` (empty) and `PUBLIC_URL` in `.env`, proxy to `127.0.0.1:3101`. [install/Caddyfile.example](install/Caddyfile.example) is a ready-made Caddy site |
+
+Without curl-to-shell: download `docker-compose.yml` and `.env.example` from the
+[latest release](https://github.com/tvtender/tvtender/releases/latest) (or [install/](install/)) into a
+folder, copy `.env.example` to `.env`, fill in the two secrets, `chmod 600 .env` and run `docker compose up -d`.
+
+### First steps in the app
+
+1. **Admin → People**: add the people who will watch. "Managed" people need only a name and never use the
+   website; you run everything for them.
+2. In the person's card, **+ Add a playlist**: choose **Xtream Codes** or **M3U playlist**. The login is
+   tested and the first channel sync starts (large providers take a minute or two).
+   - An M3U link of the form `get.php?username=…&password=…` is added as Xtream Codes when that login works,
+     which also gives catch-up and the provider's guide.
+   - Some providers block M3U downloads (an error such as HTTP 884): add those as Xtream Codes.
+3. On the playlist's page, **Choose categories** and hide everything they don't watch.
+4. **Admin → EPG**: add free guide feeds from the presets if the provider's guide is incomplete. After the
+   refresh, the playlist page's **Review matches** lists channels still without a guide.
+5. Back in the person's card, **+ Add a player** for each TV. In the TV app choose **Xtream Codes**
+   (Smarters: "Login with Xtream Codes API") and enter the server address, username and password shown.
+
+The provider's connection limit still applies across every player using that playlist.
+
+### Updating
+
+Run the installer again. It fetches the latest release, pulls the new images and restarts, keeping `.env` and
+your data. Database changes are applied on start. (By hand: `docker compose pull && docker compose up -d`.)
+
+### Backups
+
+`~/tvtender/backup.sh` writes a compressed database dump to `~/tvtender/backups/` and keeps the newest 14 (a few
+MB each; guide programmes are left out because the next refresh rebuilds them). Run it nightly from your
+crontab:
+
+```sh
+(crontab -l 2>/dev/null; echo "15 3 * * * $HOME/tvtender/backup.sh >> $HOME/tvtender/backups/backup.log 2>&1") | crontab -
+```
+
+Copy the backups to another machine too, and **keep a copy of `.env` separately** (a password manager is
+ideal). Provider logins in the database are encrypted with `APP_SECRET` from `.env`: a backup restored
+without the same `.env` can't read them, and every playlist would have to be added again.
+
+Restore (stops the app, replaces the database, starts the app):
+
+```sh
+cd ~/tvtender
+docker compose stop app
+docker compose exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' < backups/tvtender-YYYYMMDD-HHMMSS.dump
+docker compose start app   # then Admin → EPG → Refresh now
+```
+
+Moving to a new server: install there, stop it, copy your `.env` over the new one, restore a dump, start.
+
+### Plain-http player address
+
+Streams are redirects to the provider, and most providers only have `http://` servers. Some Android apps
+(those using the stock ExoPlayer, e.g. many "IPTV Player" apps) refuse to follow a redirect from an https
+server to an http provider: they log in and list channels, then every channel fails. TiviMate, IPTV Smarters,
+VLC and mpv-based players follow it fine. On the home-network setup everything is http already.
+
+For the others, behind HTTPS, give players a second, plain-http address. This needs your own reverse proxy:
+
+1. Add a DNS record for it (e.g. `tvp.example.com`) pointing at the same server.
+2. Add the `http://tvp.example.com` site from [install/Caddyfile.example](install/Caddyfile.example). It
+   serves only the player paths and sends everything else to the https site, so the website and sign-in never
+   run over http.
+3. Set `PLAYER_HTTP_URL=http://tvp.example.com` in `.env` and run `docker compose up -d`. Players that log in
+   on that address get http links throughout.
+4. Behind Cloudflare: "Always Use HTTPS" applies to the whole zone, so switch it off and add a Redirect Rule
+   instead: when `(not ssl) and http.host ne "tvp.example.com"`, redirect to
+   `concat("https://", http.host, http.request.uri.path)` (301, keep the query string).
+
+The TV login's password travels unencrypted on that address. The provider's own login already does, in
+every stream redirect to an http provider, so this adds little; use it only for apps that need it.
+
+### Configuration
+
+Set in `~/tvtender/.env`, then `docker compose up -d`. [install/.env.example](install/.env.example) has them
+all with comments.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD`, `APP_SECRET` | generated | database password; encryption key for stored provider logins. **Back up** |
+| `COMPOSE_PROFILES` | `http` | `http`, `https`, or empty for your own reverse proxy |
+| `PORT` | `3100` | port for the home-network setup (`BIND` limits it to one address) |
+| `DOMAIN` | – | domain for built-in HTTPS |
+| `PUBLIC_URL` | address you opened | address handed to TV apps, e.g. `https://tv.example.com` |
+| `APP_PORT` | `3101` | port on `127.0.0.1` for your own reverse proxy |
+| `PLAYER_HTTP_URL` | – | optional plain-http address for TV apps (see above) |
+| `TZ` | `UTC` | server time zone, e.g. `Europe/London` |
+| `GUIDE_DAYS` | `3` | days of guide kept, 1–14 (default only; Admin → Settings wins) |
+| `LOGO_LIBRARY` | `on` | fallback logos from the tv-logos library (default only; Admin → Settings wins) |
+| `XTREAM_USER_AGENT` | `okhttp/4.12.0` | User-Agent sent to providers |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | – | optional [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) check on the sign-in page |
+| `TVTENDER_IMAGE` | `ghcr.io/tvtender/tvtender:latest` | pin a version, e.g. `…:0.1.0` |
+
+## Features
+
+- **People-first admin.** The admin works with three things: **people**, their **playlists** (subscriptions)
+  and their **players** (one login per TV app). Admin → Home shows whether everyone is OK; Admin → People has a
+  card per person with their playlists and players. Switch a player to another playlist from a dropdown and it
+  keeps its login, so nothing changes on the TV. Several players can share one playlist.
+- **Managed people** need only a name and have no website login: the admin runs their playlists and players.
+  People who can sign in see their players on their Account page and can rename their own playlists.
+- **Unassigned playlists.** Add a playlist without an owner, set up categories and guide first, and give it to
+  someone later.
+- **Test a list of playlists**: paste many M3U or Xtream links and check them all at once (login, account
+  status, expiry, connections in use, channel counts). Nothing is saved unless you add one.
+- **Xtream Codes playlists** with account expiry and connection limit, and catch-up where the provider supports
+  it. **M3U / m3u_plus / m3u8 playlists**: groups become categories, `tvg-id`/`tvg-logo` are kept, movies and
+  series are skipped, and the playlist's own guide link (`url-tvg`) is picked up automatically.
+- **Backup server addresses (DNS failover).** Give one Xtream subscription several server addresses (paste the
+  provider's whole DNS list). Every call to the provider tries them in turn, starting with the one that last
+  worked, and TVs are always sent to the address that worked most recently. When one goes down they move to a
+  backup at their next channel change. Nothing changes on the TV: it only ever knows TV Tender's address.
+- **Category picker.** Hide everything nobody watches (a 50,000-channel provider becomes a few hundred). New
+  categories can be hidden automatically.
+- **Guide (EPG).** Combines the provider's guide with free public feeds (epgshare01, i.mjh.nz presets, or any
+  XMLTV URL) and matches channels automatically: guide ids, names, US/Canadian call signs, local stations by
+  network, number and city, and regional sports networks. A review page shows unmatched channels with
+  suggestions, and you can match by hand. Each login gets one small XMLTV file with only its channels.
+- **Own channel list per player**: instead of the playlist's channels, a TV can get up to 400 hand-picked
+  channels in your order, numbered 1, 2, 3…, with your own categories as folders. Copy another player's list,
+  or download it as an .m3u backup and load it back.
+- **Player activity**: whether a TV is online or idle for days, the app and device, the last channel started,
+  when it last fetched the channel list and guide, and how many devices are using a provider against its
+  connection limit. Only channel starts are known (streams are redirects); history is kept 30 days.
+- **Admin alerts**: a provider down for 2+ hours, the guide refresh failing, a subscription about to expire, a
+  backup address failing, or a TV not connecting for days. Alerts open once and clear by themselves.
+- **Stable channel ids.** TVs see TV Tender's own channel ids. When the provider renumbers channels, the sync
+  re-links them, so favourites and channel lists on the TV keep working.
+- **Fallback channel logos** from the [tv-logos](https://github.com/tv-logo/tv-logos) library or the guide
+  feed's icons, and current **team logos** for single-team NFL, MLB, NBA and NHL channels. Logos are hotlinked:
+  TVs load them from their source, and TV Tender stores and serves no images.
+- **Plain-language status** for each person ("working normally", "your provider is having problems, nothing to
+  change on your TV", "expired") with a "Check now" button. Xtream accounts get a light check every hour (one
+  API call; no stream, no connection used). Channels resync and guides refresh every 12 hours.
+- **Groups of people** (Family, Friends…) to filter People and Playlists.
+
+## How it works
+
+```
+ TiviMate / Smarters ──(Xtream login: channel list, guide)──► TV Tender ──(sync, a few times a day)──► Provider
+        │                                                        │
+        └──────────── video, straight from the provider ◄── 302 redirect
+```
+
+TVs always see TV Tender as an Xtream Codes server, whatever kind of playlist is behind it. They get
+`player_api.php`, `get.php` (M3U), `xmltv.php` and `/live/…` stream URLs; each stream request is checked
+against the login and answered with a redirect to the provider.
+
+Provider passwords, playlist URLs and stream URLs (which usually contain logins) are stored encrypted with your
+`APP_SECRET`.
+
+## Security notes
+
+- Only the bundled Caddy proxy faces the network (port 3100, or 80/443 with HTTPS). The app listens on
+  `127.0.0.1:3101` and Postgres isn't published at all. The proxy sets the visitor's address (`X-Real-IP`)
+  that rate limits use, overwriting anything a visitor sends. With your own reverse proxy, make it do the same
+  (the example Caddyfile does).
+- Exposing the home-network setup (plain http) to the internet with port forwarding sends passwords
+  unencrypted. Use the built-in HTTPS for that.
+- The app runs as an unprivileged user with all Linux capabilities dropped.
+- Sign-in is protected against password guessing: 10 attempts per IP and 20 failed attempts per email per
+  15 minutes, at most 2 password checks at a time (so a flood can't slow down TVs), and optional Turnstile.
+  Player logins are rate-limited per IP after failures. The first-run setup code is stored only as a hash,
+  works once and is rate-limited.
+- Behind Cloudflare, keep challenges (Bot Fight Mode, "I'm Under Attack", challenge rules) away from
+  `/player_api.php`, `/get.php`, `/xmltv.php`, `/live/` and `/timeshift/`: TV apps can't solve them.
+- Treat player logins like passwords: anyone who has one can use that subscription. Revoke a lost device's
+  login from its person's card.
+
+Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
+
+## Development
+
+Node 22+ and any Postgres; no Docker needed.
+
+```sh
+cp .env.example .env        # point DATABASE_URL at Postgres, set APP_SECRET
+npm install
+npx prisma migrate deploy
+npm run bootstrap           # prints a setup code (or creates the admin from ADMIN_EMAIL/ADMIN_PASSWORD)
+npm run dev                 # http://localhost:3100
+```
+
+Schema changes: edit `prisma/schema.prisma`, then `npm run db:migrate -- --name <change>`.
+Checks: `npm run typecheck`. Stack: Next.js 15 (App Router), React 19, Prisma 6, Postgres 17.
+
+End-to-end browser checks (no Postgres or Docker needed; everything is throwaway and local, against a fake
+provider; see [e2e/README.md](e2e/README.md)):
+
+```sh
+cd e2e && npm install && npm test   # builds the app, runs 42 admin/user/TV-app checks in Chrome
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## Roadmap
+
+- Android app on the same API, for TV and phone, with alerts as notifications on the admin's phone
+- Profiles: PINs, favourites, kids restrictions
+- Movies and series
+- M3U playlist upload (a file instead of a URL)
+- One combined player login across all of a person's playlists, with failover
+- Detect and hide dead channels
+- A "live sports now" page and category
+
+## Licence
+
+[GNU AGPL-3.0](LICENSE). You can use, change and share TV Tender freely; if you run a changed version for
+other people over a network, you must offer them its source code.
+
+## Disclaimer
+
+TV Tender is software for managing IPTV subscriptions that you obtain yourself. It does **not** host, provide,
+sell, resell, recommend or link to any IPTV service, and it contains no channel lists, streams, playlists,
+provider addresses or credentials. Video is streamed directly from your provider to your player; it isn't
+stored, copied or relayed by TV Tender.
+
+The free guide (EPG) presets point to public XMLTV listings feeds that contain programme schedules only, no
+video.
+
+You alone are responsible for the subscriptions you add and for complying with copyright law, your
+provider's terms and the laws where you live. The authors don't condone using this software with unlicensed
+or pirated services. The software is provided "as is", without warranty of any kind, and the authors aren't
+liable for how it's used.

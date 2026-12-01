@@ -1,0 +1,80 @@
+name: Install test
+
+# Runs install/install.sh on a clean Ubuntu machine with an image built from this commit, the way a new user
+# would: plain http on port 3100, a backup, a re-run as an update, a reinstall over old data, then built-in
+# HTTPS (Caddy, DOMAIN=localhost).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["install/**", "Dockerfile", "docker-entrypoint.sh", "scripts/**", "prisma/**", "src/app/setup/**", ".github/workflows/install-test.yml"]
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: "true"
+      TVTENDER_IMAGE: tvtender:test
+      TVTENDER_SRC_DIR: ${{ github.workspace }}/install
+      TVTENDER_SKIP_PULL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t tvtender:test .
+
+      - name: Install (http on port 3100)
+        run: DOMAIN= TVTENDER_DIR=$HOME/tv-http sh install/install.sh | tee http.log
+      - name: Check http install
+        run: |
+          set -eu
+          lan=$(hostname -I | awk '{print $1}')
+          grep -q "Setup code:  [A-Z0-9]\{4\}-[A-Z0-9]\{4\}" http.log
+          test "$(stat -c %a $HOME/tv-http/.env)" = 600
+          test -x $HOME/tv-http/backup.sh
+          curl -fsS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://$lan:3100/login | tee login.txt
+          grep -q "/setup" login.txt
+          curl -fsS http://$lan:3100/setup | grep -q "Welcome to TV Tender"
+          curl -fsS http://$lan:3100/api/health
+          # The app itself is reachable from this machine only (for an own reverse proxy), never the network.
+          curl -fsS http://127.0.0.1:3101/api/health
+          if curl -fsS --max-time 3 http://$lan:3101/api/health; then echo "should not be reachable"; exit 1; fi
+      - name: Backup
+        run: |
+          set -eu
+          $HOME/tv-http/backup.sh
+          ls -l $HOME/tv-http/backups/tvtender-*.dump
+          test -s "$(ls -1t $HOME/tv-http/backups/tvtender-*.dump | head -n 1)"
+      - name: Re-run = update, keeps secrets
+        run: |
+          set -eu
+          before=$(sha256sum $HOME/tv-http/.env)
+          DOMAIN= TVTENDER_DIR=$HOME/tv-http sh install/install.sh | tee rerun.log
+          grep -q "Keeping the existing .env" rerun.log
+          test "$before" = "$(sha256sum $HOME/tv-http/.env)"
+      - name: Stop the http install
+        run: cd $HOME/tv-http && docker compose down
+
+      - name: New folder + old data = clear stop, nothing overwritten
+        run: |
+          set -eu
+          if DOMAIN=localhost TVTENDER_DIR=$HOME/tv-https sh install/install.sh > guard.log 2>&1; then cat guard.log; exit 1; fi
+          cat guard.log
+          grep -q "Found data from an earlier TV Tender install" guard.log
+          test ! -f $HOME/tv-https/.env
+          docker volume inspect tvtender_db > /dev/null
+          docker volume rm tvtender_db
+
+      - name: Install (built-in HTTPS, DOMAIN=localhost)
+        run: DOMAIN=localhost TVTENDER_DIR=$HOME/tv-https sh install/install.sh | tee https.log
+      - name: Check https install
+        run: |
+          set -eu
+          grep -q "https://localhost/setup" https.log
+          for i in $(seq 1 30); do curl -ksf https://localhost/api/health && break; sleep 2; done
+          curl -ksS https://localhost/setup | grep -q "Welcome to TV Tender"
+          # Only 80/443 face the network in HTTPS mode.
+          if curl -fsS --max-time 3 http://$(hostname -I | awk '{print $1}'):3100/api/health; then echo "should not be reachable"; exit 1; fi
+      - name: Logs on failure
+        if: failure()
+        run: |
+          for d in tv-http tv-https; do [ -d $HOME/$d ] && (cd $HOME/$d && docker compose logs --no-color | tail -n 80); done

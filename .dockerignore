@@ -1,0 +1,10 @@
+node_modules
+.next
+.git
+.github
+.env
+.env.*
+deploy
+*.md
+*.log
+e2e

@@ -1,0 +1,17 @@
+# Changelog
+
+What changed in each release. Updating: run the installer again (see the README).
+
+## 0.1.0 (unreleased)
+
+First public release.
+
+- People, their playlists (Xtream Codes or M3U) and their players, one login per TV, managed from one admin site.
+- Category picker, own channel list per player, stable channel ids across provider renumbering.
+- Guide (EPG): provider guide plus free public feeds, automatic matching (ids, names, call signs, local
+  stations, regional sports networks), a review page and manual matches.
+- Backup server addresses with automatic failover, plain-language status, hourly account checks, admin alerts
+  and player activity.
+- Fallback channel logos and team logos, hotlinked.
+- One-command install with a first-run setup code, plain http on the home network or built-in HTTPS, nightly
+  backup script, images for amd64 and arm64.

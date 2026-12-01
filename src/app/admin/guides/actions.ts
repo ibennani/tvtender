@@ -1,0 +1,143 @@
+"use server";
+
+// Guide feeds (shared, or one source's own) and per-channel guide matches.
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { audit } from "@/lib/audit";
+import { requireAdmin } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { GUIDE_PRESETS } from "@/lib/epg/presets";
+import { feedsForSource, requestGuideRefresh, startGuideRefresh } from "@/lib/epg/refresh";
+
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+
+/** Where to send the admin back to after a feed change. */
+function feedPage(sourceId: string | null) {
+  return sourceId ? `/admin/sources/${sourceId}` : "/admin/guides";
+}
+
+function revalidateFeed(sourceId: string | null) {
+  revalidatePath("/admin/guides");
+  if (sourceId) revalidatePath(`/admin/sources/${sourceId}`);
+}
+
+async function nextPriority(sourceId: string | null) {
+  const max = await db.epgSource.aggregate({ where: { sourceId }, _max: { priority: true } });
+  return (max._max.priority ?? 0) + 1;
+}
+
+export async function addFeed(formData: FormData) {
+  const admin = await requireAdmin();
+  const sourceId = str(formData, "sourceId") || null;
+  const preset = GUIDE_PRESETS.find((p) => p.key === str(formData, "preset"));
+  const url = preset?.url ?? str(formData, "url");
+  const name = (preset?.name ?? str(formData, "name")).slice(0, 80) || "Custom guide";
+  const back = feedPage(sourceId);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    redirect(`${back}?error=epgurl#guide`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") redirect(`${back}?error=epgurl#guide`);
+  const exists = await db.epgSource.findFirst({ where: { sourceId, url: parsed.toString() } });
+  if (!exists) {
+    await db.epgSource.create({ data: { sourceId, name, url: parsed.toString(), priority: await nextPriority(sourceId) } });
+    await audit(admin.userId, "epg.add", sourceId ?? "shared", { name });
+  }
+  redirect(`${back}?ok=epg#guide`);
+}
+
+export async function toggleFeed(formData: FormData) {
+  await requireAdmin();
+  const epg = await db.epgSource.findUniqueOrThrow({ where: { id: str(formData, "id") } });
+  await db.epgSource.update({ where: { id: epg.id }, data: { enabled: !epg.enabled } });
+  revalidateFeed(epg.sourceId);
+}
+
+/** Moves a feed up one place. Earlier feeds win when several have the same channel. */
+export async function moveFeedUp(formData: FormData) {
+  const admin = await requireAdmin();
+  const epg = await db.epgSource.findUniqueOrThrow({ where: { id: str(formData, "id") } });
+  const all = await db.epgSource.findMany({ where: { sourceId: epg.sourceId }, orderBy: [{ priority: "asc" }, { id: "asc" }] });
+  const i = all.findIndex((e) => e.id === epg.id);
+  if (i > 0) [all[i - 1], all[i]] = [all[i], all[i - 1]];
+  await db.$transaction(all.map((e, n) => db.epgSource.update({ where: { id: e.id }, data: { priority: n } })));
+  await audit(admin.userId, "epg.move", epg.sourceId ?? "shared", { id: epg.id });
+  revalidateFeed(epg.sourceId);
+}
+
+export async function deleteFeed(formData: FormData) {
+  const admin = await requireAdmin();
+  const epg = await db.epgSource.findUniqueOrThrow({ where: { id: str(formData, "id") } });
+  if (!epg.url) redirect(`${feedPage(epg.sourceId)}?error=epgbuiltin#guide`); // provider's own: disable instead
+  await db.epgSource.delete({ where: { id: epg.id } });
+  await audit(admin.userId, "epg.delete", epg.sourceId ?? "shared", { name: epg.name });
+  revalidateFeed(epg.sourceId);
+}
+
+export async function refreshGuideNow(formData: FormData) {
+  await requireAdmin();
+  startGuideRefresh();
+  const back = str(formData, "back");
+  redirect(back.startsWith("/admin/") ? back : "/admin/guides");
+}
+
+// ---------- Channel matches ----------
+
+/**
+ * Sets a channel's guide by hand. `value` is either "feedId|xmltvId" (a suggestion) or a bare
+ * xmltv id typed by the admin, resolved case-insensitively against the source's feeds.
+ */
+export async function setChannelGuide(formData: FormData) {
+  const admin = await requireAdmin();
+  const channel = await db.channel.findUniqueOrThrow({ where: { id: str(formData, "id") }, select: { id: true, sourceId: true } });
+  const value = str(formData, "value").slice(0, 300);
+  if (!value) return clearChannelGuide(formData);
+
+  const [feedPart, idPart] = value.includes("|") ? value.split("|", 2) : [null, value];
+  const feeds = await feedsForSource(channel.sourceId);
+  let match: { epgSourceId: string; xmltvId: string } | null = null;
+  if (feedPart && feeds.some((f) => f.id === feedPart)) {
+    match = await db.epgChannel.findFirst({ where: { epgSourceId: feedPart, xmltvId: idPart }, select: { epgSourceId: true, xmltvId: true } });
+  }
+  if (!match) {
+    for (const f of feeds) {
+      match = await db.epgChannel.findFirst({
+        where: { epgSourceId: f.id, xmltvId: { equals: idPart, mode: "insensitive" } },
+        select: { epgSourceId: true, xmltvId: true },
+      });
+      if (match) break;
+    }
+  }
+  await db.channel.update({
+    where: { id: channel.id },
+    data: {
+      epgOverride: match?.xmltvId ?? idPart,
+      epgMatch: match?.xmltvId ?? null,
+      epgMatchFeedId: match?.epgSourceId ?? null,
+      epgMatchHow: "manual",
+    },
+  });
+  await requestGuideRefresh(channel.sourceId); // programmes for the new id are loaded on the next refresh
+  await audit(admin.userId, "channel.guide", channel.id, { value: idPart, found: !!match });
+  revalidatePath(`/admin/sources/${channel.sourceId}/guide`);
+}
+
+export async function clearChannelGuide(formData: FormData) {
+  await requireAdmin();
+  const channel = await db.channel.update({
+    where: { id: str(formData, "id") },
+    data: { epgOverride: null, epgMatch: null, epgMatchFeedId: null, epgMatchHow: null },
+    select: { sourceId: true },
+  });
+  await requestGuideRefresh(channel.sourceId); // re-runs automatic matching
+  revalidatePath(`/admin/sources/${channel.sourceId}/guide`);
+}
+
+/** "No guide" on purpose: stops the matcher from guessing for this channel. */
+export async function setNoGuide(formData: FormData) {
+  formData.set("value", "none");
+  return setChannelGuide(formData);
+}
+

@@ -1,0 +1,216 @@
+// Xtream Codes compatible API, filtered to what the admin made visible for this login's source.
+import { db } from "@/lib/db";
+import { guideId, playerChannelName, shortEpg } from "@/lib/epg/serve";
+import { playerLogo } from "@/lib/logos";
+import { recordDownload } from "@/lib/activity";
+import { OUTPUT_SELECT, listedChannels, listedGroups, type OutputChannel } from "@/lib/channel-list";
+import { authenticatePlayer, noStore, playerChannelWhere, publicUrl, visibleChannelWhere, type PlayerContext } from "@/lib/player";
+import { providerApiJson } from "@/lib/xtream";
+
+export const dynamic = "force-dynamic";
+
+const PAGE = 2000;
+
+async function readParams(req: Request): Promise<URLSearchParams> {
+  const params = new URL(req.url).searchParams;
+  if (req.method === "POST") {
+    const type = req.headers.get("content-type") ?? "";
+    if (type.includes("application/x-www-form-urlencoded") || type.includes("multipart/form-data")) {
+      const form = await req.formData().catch(() => null);
+      form?.forEach((v, k) => {
+        if (typeof v === "string" && !params.has(k)) params.set(k, v);
+      });
+    }
+  }
+  return params;
+}
+
+function json(data: unknown) {
+  return Response.json(data, noStore());
+}
+
+function accountInfo(req: Request, ctx: PlayerContext, password: string) {
+  const base = new URL(publicUrl(req));
+  const https = base.protocol === "https:";
+  const port = base.port || (https ? "443" : "80");
+  const now = new Date();
+  return {
+    user_info: {
+      username: ctx.login.username,
+      password,
+      message: "",
+      auth: 1,
+      status: "Active",
+      exp_date: ctx.source.expiresAt ? String(Math.floor(ctx.source.expiresAt.getTime() / 1000)) : null,
+      is_trial: "0",
+      active_cons: "0",
+      created_at: String(Math.floor(ctx.login.createdAt.getTime() / 1000)),
+      max_connections: String(ctx.source.maxConnections ?? 1),
+      allowed_output_formats: ["m3u8", "ts"],
+    },
+    server_info: {
+      url: base.hostname,
+      port,
+      https_port: https ? port : "443",
+      server_protocol: https ? "https" : "http",
+      rtmp_port: "0",
+      timezone: "UTC",
+      timestamp_now: Math.floor(now.getTime() / 1000),
+      time_now: now.toISOString().replace("T", " ").slice(0, 19),
+      process: true,
+    },
+  };
+}
+
+async function liveCategories(ctx: PlayerContext) {
+  if (ctx.login.customList) {
+    return listedGroups(await listedChannels(ctx.login.id, ctx.source.id)).map((g) => ({ category_id: g.id, category_name: g.name, parent_id: 0 }));
+  }
+  const cats = await db.category.findMany({
+    where: { sourceId: ctx.source.id, hidden: false, channels: { some: { hidden: false } } },
+    orderBy: { sortOrder: "asc" },
+    select: { extId: true, name: true },
+  });
+  return cats.map((c) => ({ category_id: c.extId, category_name: c.name, parent_id: 0 }));
+}
+
+function streamJson(ctx: PlayerContext, c: OutputChannel, num: number, cat: string, now: Date) {
+  return JSON.stringify({
+    num,
+    name: playerChannelName(c, now),
+    stream_type: "live",
+    stream_id: c.hubId,
+    stream_icon: playerLogo(c, ctx.source.preferFreeLogos) ?? "",
+    epg_channel_id: guideId(c),
+    added: "0",
+    is_adult: 0,
+    category_id: cat,
+    category_ids: cat && /^\d+$/.test(cat) ? [Number(cat)] : [],
+    custom_sid: "",
+    tv_archive: c.tvArchive ? 1 : 0,
+    direct_source: "",
+    tv_archive_duration: c.tvArchiveDays ?? 0,
+  });
+}
+
+/** A player's own list: at most a few hundred channels, numbered by their place in the list. */
+async function listedStreams(ctx: PlayerContext, categoryId: string | null) {
+  const now = new Date();
+  const list = (await listedChannels(ctx.login.id, ctx.source.id)).filter((l) => !categoryId || l.groupId === categoryId);
+  const body = `[${list.map((l) => streamJson(ctx, l.channel, l.number, l.groupId, now)).join(",")}]`;
+  return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
+}
+
+/** Streams the (possibly 50k+) channel list as a JSON array, 2000 rows per query. */
+function liveStreams(ctx: PlayerContext, categoryExtId: string | null) {
+  if (ctx.login.customList) return listedStreams(ctx, categoryExtId);
+  const where = {
+    ...visibleChannelWhere(ctx.source.id),
+    ...(categoryExtId ? { category: { is: { extId: categoryExtId, hidden: false } } } : {}),
+  };
+  const enc = new TextEncoder();
+  let cursor: string | undefined;
+  let index = 0;
+  let first = true;
+  let done = false;
+
+  const now = new Date(); // event names are read relative to one moment per list
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (done) return;
+      if (first) controller.enqueue(enc.encode("["));
+      const rows = await db.channel.findMany({
+        where,
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+        take: PAGE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        select: OUTPUT_SELECT,
+      });
+      const parts: string[] = [];
+      for (const c of rows) {
+        index++;
+        parts.push(streamJson(ctx, c, c.number ?? index, c.category?.extId ?? "", now));
+      }
+      if (parts.length) controller.enqueue(enc.encode((first ? "" : ",") + parts.join(",")));
+      first = false;
+      if (rows.length < PAGE) {
+        controller.enqueue(enc.encode("]"));
+        controller.close();
+        done = true;
+      } else {
+        cursor = rows[rows.length - 1].id;
+      }
+    },
+  });
+  return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
+}
+
+/**
+ * Short EPG for one visible channel: from the stored guide when the channel is matched,
+ * otherwise passed through to the provider.
+ */
+async function channelEpg(ctx: PlayerContext, params: URLSearchParams) {
+  // Players send our stable id; the provider is asked with its own id.
+  const hubId = Number(params.get("stream_id"));
+  if (!Number.isSafeInteger(hubId)) return json({ epg_listings: [] });
+  const visible = await db.channel.findFirst({
+    where: { ...playerChannelWhere(ctx), hubId },
+    select: {
+      id: true,
+      streamId: true,
+      hubId: true,
+      name: true,
+      epgMatch: true,
+      epgMatchFeedId: true,
+      epgMatchHow: true,
+      category: { select: { name: true } },
+    },
+  });
+  if (!visible) return json({ epg_listings: [] });
+  const limit = params.get("limit");
+  const stored = await shortEpg(
+    visible,
+    params.get("action") === "get_simple_data_table",
+    limit && /^\d+$/.test(limit) ? Math.min(Number(limit), 200) : 4,
+  );
+  if (stored) return json(stored);
+  if (ctx.source.type === "M3U") return json({ epg_listings: [] }); // no provider API behind a playlist
+  const forward: Record<string, string> = { action: params.get("action")!, stream_id: String(visible.streamId) };
+  if (limit && /^\d+$/.test(limit)) forward.limit = limit;
+  try {
+    const { result } = await providerApiJson(ctx.source, forward);
+    return json(result);
+  } catch {
+    return json({ epg_listings: [] });
+  }
+}
+
+async function handle(req: Request) {
+  const params = await readParams(req);
+  const password = params.get("password");
+  const ctx = await authenticatePlayer(req, params.get("username"), password);
+  if (!ctx) return json({ user_info: { auth: 0 } });
+
+  switch (params.get("action")) {
+    case null:
+    case "":
+      return json(accountInfo(req, ctx, password!));
+    case "get_live_categories":
+      return json(await liveCategories(ctx));
+    case "get_live_streams":
+      recordDownload(req, ctx.login.id, "LIST");
+      return liveStreams(ctx, params.get("category_id"));
+    case "get_short_epg":
+    case "get_simple_data_table":
+      return channelEpg(ctx, params);
+    case "get_vod_info":
+    case "get_series_info":
+      return json({});
+    default:
+      // VOD and series aren't offered yet; empty lists keep players happy.
+      return json([]);
+  }
+}
+
+export const GET = handle;
+export const POST = handle;

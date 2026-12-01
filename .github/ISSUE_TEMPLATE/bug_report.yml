@@ -1,0 +1,46 @@
+name: Something isn't working
+description: A bug in TV Tender
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste a provider's server address, playlist link, username or password, or your `.env`.**
+        This page is public. Replace them with `provider.example`, `user` and `pass`.
+        Questions about where to get a subscription, or about a particular provider, will be closed.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Build
+      description: Admin → Settings → About this server.
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How is it installed?
+      options:
+        - Installer, home network (http)
+        - Installer, built-in HTTPS
+        - Own reverse proxy
+        - Something else (say below)
+    validations:
+      required: true
+  - type: input
+    id: player
+    attributes:
+      label: TV app, if it's about a TV
+      placeholder: e.g. TiviMate 5 on a Fire TV Stick
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`docker compose logs --tail 100 app`. Check them for addresses and logins first."
+      render: text

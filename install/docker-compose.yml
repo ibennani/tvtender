@@ -1,0 +1,104 @@
+# TV Tender: the app, its database and a small Caddy proxy in front. install.sh writes the .env next to this
+# file (secrets generated for you); by hand, see .env.example.
+#
+#   docker compose up -d                          start (or apply changes)
+#   docker compose pull && docker compose up -d   update (or run the installer again)
+#   docker compose logs app | grep "Setup code"   the one-time code for the first visit to /setup
+#
+# Pick one way in with COMPOSE_PROFILES in .env:
+#   http    plain http on port 3100 (home network)
+#   https   built-in HTTPS for DOMAIN on ports 80 and 443 (the domain's DNS must point here)
+#   (none)  your own reverse proxy on this host, pointed at 127.0.0.1:3101 (see Caddyfile.example)
+# The app never faces the network itself: the proxy sets the visitor's address (X-Real-IP) that sign-in rate
+# limits rely on, overwriting anything a visitor sends.
+
+name: tvtender
+
+services:
+  app:
+    image: ${TVTENDER_IMAGE:-ghcr.io/tvtender/tvtender:latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://tvtender:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (install.sh does this)}@db:5432/tvtender?schema=public
+      # Encrypts provider passwords and playlist URLs. Back up .env: without this value they can't be read.
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env (install.sh does this)}
+      # Address TV apps are given. Empty: the address you opened the admin site with.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      PLAYER_HTTP_URL: ${PLAYER_HTTP_URL:-}
+      GUIDE_DAYS: ${GUIDE_DAYS:-3}
+      LOGO_LIBRARY: ${LOGO_LIBRARY:-on}
+      XTREAM_USER_AGENT: ${XTREAM_USER_AGENT:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      TZ: ${TZ:-UTC}
+      NODE_OPTIONS: --max-old-space-size=320
+    ports:
+      # This machine only, for your own reverse proxy. It must overwrite X-Real-IP with the visitor's address.
+      - "127.0.0.1:${APP_PORT:-3101}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 448m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tvtender
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (install.sh does this)}
+      POSTGRES_DB: tvtender
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "work_mem=8MB", "-c", "maintenance_work_mem=64MB", "-c", "max_connections=30"]
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tvtender -d tvtender"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Plain http on your network: http://<server-ip>:3100 (COMPOSE_PROFILES=http).
+  http:
+    image: caddy:2.8-alpine
+    profiles: [http]
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", ":3100", "--to", "app:3000", "--header-up", "X-Real-IP: {remote_host}"]
+    ports:
+      - "${BIND:-0.0.0.0}:${PORT:-3100}:3100"
+    depends_on: [app]
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Built-in HTTPS (COMPOSE_PROFILES=https and DOMAIN=tv.example.com), with the domain's DNS pointing here and
+  # ports 80/443 free. Caddy gets and renews the certificate by itself. No access log is kept (player URLs
+  # carry passwords).
+  https:
+    image: caddy:2.8-alpine
+    profiles: [https]
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${DOMAIN:-localhost}", "--to", "app:3000", "--header-up", "X-Real-IP: {remote_host}"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+    depends_on: [app]
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  db:
+  caddy:

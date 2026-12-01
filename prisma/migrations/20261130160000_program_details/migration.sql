@@ -1,0 +1,3 @@
+ALTER TABLE "Program" ADD COLUMN "subTitle" TEXT,
+  ADD COLUMN "category" TEXT,
+  ADD COLUMN "flags" INTEGER NOT NULL DEFAULT 0;
