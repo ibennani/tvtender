@@ -2,6 +2,10 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- New logo: a house with a TV in it. In the menu bar, on the sign-in and setup pages, as the browser-tab icon and on tvtender.app; all formats are in `brand/`.
+
 ## 0.2.0 (2026-12-02)
 
 - Admin → Settings → About shows the version (with a link to its release notes) and the build.

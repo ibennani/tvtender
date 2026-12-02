@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { MessageBar } from "@/components/MessageBar";
+import { Brand } from "@/components/Brand";
 import { redirect } from "next/navigation";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { getSession } from "@/lib/auth";
@@ -22,6 +23,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
 
   return (
     <main className="center-page">
+      <div className="center-brand"><Brand height={30} /></div>
       <div className="card" style={{ width: "100%", maxWidth: 380 }}>
         <h1>Sign in</h1>
         <form action={login} className="stack">

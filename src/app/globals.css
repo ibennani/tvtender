@@ -53,7 +53,8 @@ p { margin: 8px 0; }
   padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--panel);
 }
 .topbar > * { align-self: center; }
-.topbar .brand { font-weight: 600; color: var(--text); }
+.topbar .brand { display: flex; align-items: center; gap: 8px; color: var(--text); line-height: 0; }
+.topbar .brand-tag { font-size: 12px; font-weight: 600; line-height: 1; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; }
 .topbar .brand:hover { text-decoration: none; }
 .topbar nav { display: flex; gap: 4px; flex-wrap: wrap; align-self: stretch; }
 .topbar nav a {
@@ -320,7 +321,8 @@ form.presets { margin-top: 8px; }
 .group-chip .muted { grid-column: 2 / span 2; grid-row: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-chip .fine-tune { font-size: 12px; grid-column: 3; grid-row: 1; justify-self: end; }
 
-.center-page { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.center-page { min-height: 100vh; display: grid; place-items: center; align-content: center; gap: 24px; padding: 16px; }
+.center-brand { color: var(--text); line-height: 0; }
 
 /* Profile picker (non-admin) */
 .profiles { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; }

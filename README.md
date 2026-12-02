@@ -1,4 +1,4 @@
-# TV Tender
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg"><img src="brand/logo-light.svg" alt="TV Tender" height="44"></picture></h1>
 
 Look after other people's TVs from one place. TV Tender is a self-hosted manager for IPTV subscriptions you
 already pay for: add each person's Xtream Codes or M3U subscription once, pick the categories they actually
