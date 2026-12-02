@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { carriedParam, carryFixes } from "@/lib/carry-fixes";
+import { keepTvIds, snapshotTvIds, tvIdsParam } from "@/lib/tv-ids";
 import { relinkLists } from "@/lib/channel-list";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
@@ -92,7 +93,10 @@ export async function movePlayerLogin(formData: FormData) {
   if (!target || (target.ownerUserId !== null && target.ownerUserId !== login.userId)) return fail();
   let claimed = false;
   let fixes: string | null = null;
+  let ids: string | null = null;
   if (target.id !== login.sourceId) {
+    // The ids the TV sees now, so its favourites can follow it (taken before it points elsewhere).
+    const snap = await snapshotTvIds(id).catch((err) => (console.error("[tv ids]", err), []));
     if (target.ownerUserId === null) {
       claimed = await db.$transaction(async (tx) => {
         // Only if it's still unassigned (someone may have given it away meanwhile).
@@ -112,13 +116,15 @@ export async function movePlayerLogin(formData: FormData) {
     fixes = carriedParam(await carryFixes(login.sourceId, target.id).catch((err) => (console.error("[fixes]", err), null)));
     // Its own channel list, if any, is matched to the new playlist's channels by name.
     await relinkLists(target.id, [id]).catch((err) => console.error("[lists]", err));
+    // The new playlist's matching channels keep their old ids on this TV.
+    ids = tvIdsParam(await keepTvIds(id, target.id, snap).catch((err) => (console.error("[tv ids]", err), null)));
   }
   revalidatePath(`/admin/sources/${login.sourceId}`);
   revalidatePath(`/admin/sources/${target.id}`);
   revalidatePath("/admin/users");
   revalidatePath("/admin/sources");
   revalidatePath("/admin");
-  const ok = `${claimed ? "movedClaimed" : "moved"}${fixes ? `&fixes=${fixes}` : ""}`;
+  const ok = `${claimed ? "movedClaimed" : "moved"}${fixes ? `&fixes=${fixes}` : ""}${ids ? `&ids=${ids}` : ""}`;
   if (back === "users") redirect(`/admin/users?ok=${ok}#user-${login.userId}`);
   redirect(`/admin/sources/${back === "from" ? login.sourceId : target.id}?ok=${ok}#player-logins`);
 }

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { carriedParam, carryFixes } from "@/lib/carry-fixes";
+import { keepTvIds, snapshotTvIds } from "@/lib/tv-ids";
 import { relinkLists } from "@/lib/channel-list";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
@@ -224,13 +225,18 @@ export async function deleteSource(formData: FormData) {
       })
     : null;
   let moved = 0;
+  const snaps = new Map<string, Awaited<ReturnType<typeof snapshotTvIds>>>();
   let fixes: string | null = null;
   if (next) {
+    // Each TV's ids now, so favourites can follow it to the next playlist.
+    const logins = await db.playerLogin.findMany({ where: { sourceId: id }, select: { id: true } });
+    for (const l of logins) snaps.set(l.id, await snapshotTvIds(l.id).catch((err) => (console.error("[tv ids]", err), [])));
     moved = (await db.playerLogin.updateMany({ where: { sourceId: id }, data: { sourceId: next.id } })).count;
     if (moved) fixes = carriedParam(await carryFixes(id, next.id).catch((err) => (console.error("[fixes]", err), null)));
   }
   await db.source.delete({ where: { id } });
   if (moved && next) await relinkLists(next.id).catch((err) => console.error("[lists]", err));
+  if (moved && next) for (const [loginId, snap] of snaps) await keepTvIds(loginId, next.id, snap).catch((err) => console.error("[tv ids]", err));
   await audit(admin.userId, "source.delete", id, moved ? { movedLogins: moved, to: next?.id } : undefined);
   redirect(`/admin/sources?ok=${moved ? "deletedMoved" : "deleted"}${fixes ? `&fixes=${fixes}` : ""}`);
 }

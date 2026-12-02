@@ -64,7 +64,8 @@ export function listedGroups(list: ListedChannel[]) {
 
 type Candidate = { id: string; hubId: number; name: string; category: string | null };
 
-function keys(name: string, category: string | null) {
+/** Name keys used to pair channels across playlists: exact name, country + core name, core name. */
+export function matchKeys(name: string, category: string | null) {
   const k = keyOf(words(splitPrefix(name).rest));
   return { name: name.trim().toLowerCase(), exact: `${channelCountry({ name, categoryName: category }) ?? "*"}:${k}`, loose: k };
 }
@@ -82,7 +83,7 @@ export async function channelMatcher(sourceId: string) {
   const index = { name: new Map<string, Candidate[]>(), exact: new Map<string, Candidate[]>(), loose: new Map<string, Candidate[]>() };
   for (const c of chans) {
     byHub.set(c.hubId, c);
-    const k = keys(c.name, c.category);
+    const k = matchKeys(c.name, c.category);
     for (const kind of ["name", "exact", "loose"] as const) {
       const list = index[kind].get(k[kind]);
       if (list) list.push(c);
@@ -93,11 +94,11 @@ export async function channelMatcher(sourceId: string) {
     /** `used` = channel ids already on the list (a channel is listed once). */
     find(want: { name: string; category?: string | null; hubId?: number | null }, used: Set<string>): Candidate | null {
       const free = (c: Candidate | undefined) => (c && !used.has(c.id) ? c : undefined);
-      const k = keys(want.name, want.category ?? null);
+      const k = matchKeys(want.name, want.category ?? null);
       // A hub link from an export: trusted only when it's still the same channel.
       if (want.hubId != null) {
         const h = free(byHub.get(want.hubId));
-        if (h && keys(h.name, h.category).loose === k.loose) return h;
+        if (h && matchKeys(h.name, h.category).loose === k.loose) return h;
       }
       const sameName = (index.name.get(k.name) ?? []).filter((c) => !used.has(c.id));
       const pick = sameName.find((c) => c.category === (want.category ?? null)) ?? sameName[0];

@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { applyPendingFixes } from "./carry-fixes";
 import { relinkLists } from "./channel-list";
+import { afterSyncTvIds } from "./tv-ids";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptSecret, encryptSecret } from "./crypto";
@@ -427,6 +428,8 @@ export async function syncChannels(sourceId: string): Promise<void> {
     const carried = await applyPendingFixes(sourceId).catch((err) => (console.error("[fixes]", err), null));
     // Players' own lists: channels that came back, or a list waiting for this playlist's channels after a move.
     await relinkLists(sourceId).catch((err) => console.error("[lists]", err));
+    // TVs that moved here keep their channel ids (waiting moves, and new channels whose id a TV already uses).
+    await afterSyncTvIds(sourceId).catch((err) => console.error("[tv ids]", err));
     const carriedTotal = carried ? Object.values(carried).reduce((a, b) => a + b, 0) : 0;
 
     const stats = {

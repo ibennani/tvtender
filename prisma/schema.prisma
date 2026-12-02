@@ -209,6 +209,7 @@ model Channel {
 
   favorites      ProfileFavorite[]
   playerChannels PlayerChannel[]
+  tvIds          TvChannelId[]
 
   @@unique([sourceId, streamId])
   @@unique([sourceId, hubId])
@@ -330,6 +331,10 @@ model PlayerLogin {
   customList    Boolean         @default(false)
   events        PlayerEvent[]
   channels      PlayerChannel[]
+  /// Channel ids this TV keeps from before a move to another playlist (see src/lib/tv-ids.ts).
+  tvIds         TvChannelId[]
+  /// Ids waiting for the new playlist's channels to load after a move: [{ tvId, name, category, position? }].
+  pendingTvIds  Json?
 
   @@index([userId])
   @@index([sourceId])
@@ -496,4 +501,19 @@ model UpdateCheck {
   /// Why the last check failed (null when it worked).
   error         String?
   updatedAt     DateTime  @updatedAt
+}
+
+/// The id one TV sees for a channel when it differs from the channel's own (hubId): after the TV moved
+/// to another playlist, its channels keep the ids they had before, so favourites saved on the TV still
+/// match. Only the differences are stored; every other channel is seen with its hubId.
+model TvChannelId {
+  loginId   String
+  login     PlayerLogin @relation(fields: [loginId], references: [id], onDelete: Cascade)
+  channelId String
+  channel   Channel     @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  tvId      Int
+
+  @@id([loginId, channelId])
+  @@unique([loginId, tvId])
+  @@index([channelId])
 }

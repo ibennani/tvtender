@@ -6,6 +6,7 @@ import { guideId, playerChannelName } from "@/lib/epg/serve";
 import { playerLogo } from "@/lib/logos";
 import { recordDownload } from "@/lib/activity";
 import { authenticatePlayer, noStore, publicUrl, visibleChannelWhere } from "@/lib/player";
+import { tvIdOverrides } from "@/lib/tv-ids";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,7 @@ export async function GET(req: Request) {
   const u = encodeURIComponent(username!);
   const p = encodeURIComponent(password!);
   const now = new Date(); // event names are read relative to one moment per list
+  const ids = await tvIdOverrides(ctx.login.id, ctx.source.id); // this TV's ids (see tv-ids.ts)
   const head = `#EXTM3U url-tvg="${base}/xmltv.php?username=${u}&password=${p}"\n`;
   const entry = (c: OutputChannel, number: number | null, group: string) => {
     const name = playerChannelName(c, now);
@@ -37,7 +39,7 @@ export async function GET(req: Request) {
       `group-title="${attr(group)}"`,
       c.tvArchive ? `catchup="xc" catchup-days="${c.tvArchiveDays ?? 1}"` : "",
     ].filter(Boolean);
-    return `#EXTINF:-1 ${tags.join(" ")},${name.replace(/[\r\n]/g, " ")}\n${base}/live/${u}/${p}/${c.hubId}.${ext}\n`;
+    return `#EXTINF:-1 ${tags.join(" ")},${name.replace(/[\r\n]/g, " ")}\n${base}/live/${u}/${p}/${ids.get(c.id) ?? c.hubId}.${ext}\n`;
   };
   const headers = noStore({
     headers: {

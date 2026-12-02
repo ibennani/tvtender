@@ -835,6 +835,65 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect((await page.locator("nav.tabs").count()) === 0 && (await card("Mom").count()) === 1, "after delete");
     return "filtered, renamed, deleted (Mom kept)";
   });
+  await step("Moving a TV to another provider keeps its channel ids (favourites); other TVs keep theirs", async () => {
+    const carol = await addPlaylist({ type: "XTREAM", name: "Carol provider", urls: PROV, username: "carol", password: "pw3" });
+    await waitForChannels(carol, 10);
+    const streamsOf = async (who) =>
+      (await (await admin.request.get(`${B}/player_api.php?username=${who.username}&password=${who.password}&action=get_live_streams`)).json());
+    const idOf = (streams, name) => streams.find((s) => s.name === name)?.stream_id;
+    const unique = (streams) => new Set(streams.map((s) => s.stream_id)).size === streams.length;
+    // A new TV on Carol sees Carol's own ids.
+    await page.goto(`${B}/admin/users`);
+    const c = card("Mom");
+    await c.locator('input[name="name"][aria-label="Player name"]').fill("Spare");
+    await c.locator('form:has(button:has-text("+ Add a player")) select[name="sourceId"]').selectOption({ label: "Carol provider (unassigned)" });
+    await Promise.all([page.waitForURL(/ok=tvClaimed/), c.locator('button:has-text("+ Add a player")').click()]);
+    const row = playerRow("Mom", "Spare");
+    await row.locator('button[aria-label^="Login and details"]').click();
+    const inputs = row.locator("input[readonly]");
+    const spare = { username: await inputs.nth(1).inputValue(), password: await inputs.nth(2).inputValue() };
+    const spareBefore = await streamsOf(spare);
+    expect(idOf(spareBefore, "US: CNN HD") === 700 && idOf(spareBefore, "Weather") === 100, `Spare ids: ${JSON.stringify(spareBefore.map((s) => [s.name, s.stream_id]))}`);
+
+    // Living room (on Alice: CNN is 100, FOX Sports 1 is 104) moves to Carol.
+    const before = await streamsOf(living);
+    expect(idOf(before, "CNN") === 100 && idOf(before, "ESPN") === 103, "Living room's ids on Alice");
+    await page.goto(`${B}/admin/users`);
+    await Promise.all([
+      page.waitForURL(/ok=moved.*&ids=/),
+      playerRow("Mom", "Living room").locator('select[name="sourceId"]').selectOption({ label: "Carol provider" }),
+    ]);
+    const msg = await notice();
+    expect(/Favourites on the TV carried over for 5 of 7 channels/.test(msg), msg);
+    await shot("05e-favourites-kept");
+    const after = await streamsOf(living);
+    const ids = Object.fromEntries(after.map((s) => [s.name, s.stream_id]));
+    expect(ids["US: CNN HD"] === 100 && ids["US: FOX Sports 1 HD"] === 104 && ids["US: NHL Network HD"] === 105, `kept ids: ${JSON.stringify(ids)}`);
+    expect(ids["US: ESPN HD"] !== 103 && ids["US: ESPN FHD"] !== 103, "ESPN had two candidates and still got an old id");
+    expect(ids["Weather"] !== 100 && unique(after), `Weather clashes or ids repeat: ${JSON.stringify(ids)}`);
+    // Playing the old id opens Carol's CNN (provider id 700); the guide asks with the same id.
+    const play = await admin.request.get(`${B}/live/${living.username}/${living.password}/100.ts`, { maxRedirects: 0 });
+    expect(play.status() === 302 && /\/live\/carol\/pw3\/700\.ts$/.test(play.headers().location ?? ""), `100 -> ${play.status()} ${play.headers().location}`);
+    const weather = await admin.request.get(`${B}/live/${living.username}/${living.password}/${ids["Weather"]}.ts`, { maxRedirects: 0 });
+    expect(/\/live\/carol\/pw3\/100\.ts$/.test(weather.headers().location ?? ""), `Weather -> ${weather.headers().location}`);
+    const m3u = await (await admin.request.get(`${B}/get.php?username=${living.username}&password=${living.password}&type=m3u_plus&output=ts`)).text();
+    expect(m3u.includes(`/${living.username}/${living.password}/100.ts`), "M3U doesn't use the kept id");
+    // The other TV on Carol keeps Carol's own ids (the move's fixes hid UK there, so compare channel by channel).
+    const spareAfter = await streamsOf(spare);
+    const changed = spareAfter.filter((s) => idOf(spareBefore, s.name) !== s.stream_id);
+    expect(spareAfter.length >= 7 && !changed.length, `Spare's ids changed: ${JSON.stringify(changed.map((s) => [s.name, s.stream_id]))}`);
+
+    // Back to Alice: the original ids again.
+    await page.goto(`${B}/admin/users`);
+    await Promise.all([page.waitForURL(/ok=moved/), playerRow("Mom", "Living room").locator('select[name="sourceId"]').selectOption({ label: "Alice provider" })]);
+    const back = await streamsOf(living);
+    expect(idOf(back, "CNN") === 100 && idOf(back, "FOX Sports 1") === 104 && unique(back), `back on Alice: ${JSON.stringify(back.map((s) => [s.name, s.stream_id]))}`);
+    // Clean up: delete Carol (Spare moves to Mom's other playlist).
+    await page.goto(`${B}/admin/sources/${carol}`);
+    await page.locator('input[name="confirm"]').check();
+    await Promise.all([page.waitForURL(/ok=deleted/), page.click('button:has-text("Delete playlist")')]);
+    return `5 of 7 kept (ESPN unclear); Weather moved off 100; Spare unchanged; back on Alice: CNN 100`;
+  });
   await step("Delete Mom: playlists back to unassigned, players gone", async () => {
     await page.goto(`${B}/admin/users`);
     const c = card("Mom");

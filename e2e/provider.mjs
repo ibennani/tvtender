@@ -1,9 +1,9 @@
-// Fake Xtream Codes provider for the end-to-end checks: two accounts (alice/pw1, bob/pw2), four
+// Fake Xtream Codes provider for the end-to-end checks: three accounts (alice/pw1, bob/pw2, carol/pw3 with other channel ids), four
 // categories (one of event slots), nine channels, a small XMLTV guide, get.php M3U output and a plain M3U playlist.
 // Streams are never served: the hub only redirects to them.
 import http from "node:http";
 
-const accounts = { alice: "pw1", bob: "pw2" };
+const accounts = { alice: "pw1", bob: "pw2", carol: "pw3" };
 const cats = [
   { category_id: "1", category_name: "US| NEWS" },
   { category_id: "2", category_name: "US| SPORTS" },
@@ -18,6 +18,13 @@ const chans = [
   ["ESPN", "2", "ESPN.us"], ["FOX Sports 1", "2", "FS1.us"], ["NHL Network", "2", null],
   ["BBC One", "3", "BBCOne.uk"], ["ITV1", "3", "ITV1.uk"], [eventName, "4", null],
 ].map(([name, cat, epg], i) => ({ num: i + 1, name, stream_id: 100 + i, stream_icon: "", epg_channel_id: epg, category_id: cat, tv_archive: 0 }));
+// Carol is a different provider: the same channels under other names and ids (700+), ESPN twice (so it has no
+// clear match), no event slot, and a Weather channel whose id (100) is CNN's at Alice and Bob.
+const carolChans = [
+  ...chans.filter((c) => c.category_id !== "4").map((c, i) => ({ ...c, stream_id: 700 + i, name: `${c.category_id === "3" ? "UK" : "US"}: ${c.name} HD` })),
+  { ...chans[3], num: 9, stream_id: 720, name: "US: ESPN FHD" },
+  { ...chans[0], num: 10, stream_id: 100, name: "Weather", epg_channel_id: null },
+];
 
 const xmltvTime = (h) => new Date(Date.now() + h * 3600e3).toISOString().replace(/[-:T]/g, "").slice(0, 14) + " +0000";
 // Guide ids left out of the next downloads (GET /__drop?ch=CNN.us), like a feed that skips a channel.
@@ -65,7 +72,7 @@ export function startProvider(port) {
       const action = u.searchParams.get("action");
       if (!ok) return res.end(JSON.stringify({ user_info: { auth: 0 } }));
       if (action === "get_live_categories") return res.end(JSON.stringify(cats));
-      if (action === "get_live_streams") return res.end(JSON.stringify(chans));
+      if (action === "get_live_streams") return res.end(JSON.stringify(user === "carol" ? carolChans : chans));
       if (action) return res.end("[]");
       return res.end(JSON.stringify({
         user_info: { auth: 1, status: "Active", exp_date: exp, max_connections: "2", active_cons: "0", allowed_output_formats: ["ts", "m3u8"] },

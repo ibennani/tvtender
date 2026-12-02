@@ -6,6 +6,7 @@ import { recordDownload } from "@/lib/activity";
 import { OUTPUT_SELECT, listedChannels, listedGroups, type OutputChannel } from "@/lib/channel-list";
 import { authenticatePlayer, noStore, playerChannelWhere, publicUrl, visibleChannelWhere, type PlayerContext } from "@/lib/player";
 import { providerApiJson } from "@/lib/xtream";
+import { channelForTvId, tvIdOverrides } from "@/lib/tv-ids";
 
 export const dynamic = "force-dynamic";
 
@@ -74,12 +75,12 @@ async function liveCategories(ctx: PlayerContext) {
   return cats.map((c) => ({ category_id: c.extId, category_name: c.name, parent_id: 0 }));
 }
 
-function streamJson(ctx: PlayerContext, c: OutputChannel, num: number, cat: string, now: Date) {
+function streamJson(ctx: PlayerContext, c: OutputChannel, num: number, cat: string, now: Date, ids: Map<string, number>) {
   return JSON.stringify({
     num,
     name: playerChannelName(c, now),
     stream_type: "live",
-    stream_id: c.hubId,
+    stream_id: ids.get(c.id) ?? c.hubId, // this TV's id for the channel (see tv-ids.ts)
     stream_icon: playerLogo(c, ctx.source.preferFreeLogos) ?? "",
     epg_channel_id: guideId(c),
     added: "0",
@@ -97,7 +98,8 @@ function streamJson(ctx: PlayerContext, c: OutputChannel, num: number, cat: stri
 async function listedStreams(ctx: PlayerContext, categoryId: string | null) {
   const now = new Date();
   const list = (await listedChannels(ctx.login.id, ctx.source.id)).filter((l) => !categoryId || l.groupId === categoryId);
-  const body = `[${list.map((l) => streamJson(ctx, l.channel, l.number, l.groupId, now)).join(",")}]`;
+  const ids = await tvIdOverrides(ctx.login.id, ctx.source.id);
+  const body = `[${list.map((l) => streamJson(ctx, l.channel, l.number, l.groupId, now, ids)).join(",")}]`;
   return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
 }
 
@@ -114,10 +116,12 @@ function liveStreams(ctx: PlayerContext, categoryExtId: string | null) {
   let first = true;
   let done = false;
 
+  let ids: Map<string, number> | undefined;
   const now = new Date(); // event names are read relative to one moment per list
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (done) return;
+      ids ??= await tvIdOverrides(ctx.login.id, ctx.source.id);
       if (first) controller.enqueue(enc.encode("["));
       const rows = await db.channel.findMany({
         where,
@@ -129,7 +133,7 @@ function liveStreams(ctx: PlayerContext, categoryExtId: string | null) {
       const parts: string[] = [];
       for (const c of rows) {
         index++;
-        parts.push(streamJson(ctx, c, c.number ?? index, c.category?.extId ?? "", now));
+        parts.push(streamJson(ctx, c, c.number ?? index, c.category?.extId ?? "", now, ids));
       }
       if (parts.length) controller.enqueue(enc.encode((first ? "" : ",") + parts.join(",")));
       first = false;
@@ -150,21 +154,18 @@ function liveStreams(ctx: PlayerContext, categoryExtId: string | null) {
  * otherwise passed through to the provider.
  */
 async function channelEpg(ctx: PlayerContext, params: URLSearchParams) {
-  // Players send our stable id; the provider is asked with its own id.
-  const hubId = Number(params.get("stream_id"));
-  if (!Number.isSafeInteger(hubId)) return json({ epg_listings: [] });
-  const visible = await db.channel.findFirst({
-    where: { ...playerChannelWhere(ctx), hubId },
-    select: {
-      id: true,
-      streamId: true,
-      hubId: true,
-      name: true,
-      epgMatch: true,
-      epgMatchFeedId: true,
-      epgMatchHow: true,
-      category: { select: { name: true } },
-    },
+  // Players send this TV's id for the channel; the provider is asked with its own id.
+  const tvId = Number(params.get("stream_id"));
+  if (!Number.isSafeInteger(tvId)) return json({ epg_listings: [] });
+  const visible = await channelForTvId(ctx.login.id, tvId, playerChannelWhere(ctx), {
+    id: true,
+    streamId: true,
+    hubId: true,
+    name: true,
+    epgMatch: true,
+    epgMatchFeedId: true,
+    epgMatchHow: true,
+    category: { select: { name: true } },
   });
   if (!visible) return json({ epg_listings: [] });
   const limit = params.get("limit");

@@ -1,5 +1,6 @@
 import { CirclePause, ListVideo } from "lucide-react";
 import { carriedNote } from "@/lib/carry-fixes";
+import { tvIdsNote } from "@/lib/tv-ids";
 import Link from "next/link";
 import { Ago, EVENT_LABEL, flag } from "@/components/ActivityBits";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
@@ -54,10 +55,10 @@ const small = { fontSize: "13px" } as const;
 export default async function PeoplePage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; ok?: string; tv?: string; n?: string; fixes?: string; group?: string }>;
+  searchParams: Promise<{ error?: string; ok?: string; tv?: string; n?: string; fixes?: string; ids?: string; group?: string }>;
 }) {
   const admin = await requireAdmin();
-  const { error, ok, tv, n, fixes, group: filter = "" } = await searchParams;
+  const { error, ok, tv, n, fixes, ids, group: filter = "" } = await searchParams;
   const [unassigned, allUsers, { idleDays, expiryDays }, groups] = await Promise.all([
     db.source.findMany({ where: { ownerUserId: null }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, enabled: true } }),
     db.user.findMany({
@@ -149,6 +150,7 @@ export default async function PeoplePage({
           {NOTICES[ok]}
           {ok === "deleted" && Number(n) > 0 && ` ${n} playlist${n === "1" ? " is" : "s are"} back in the unassigned pool, ready to give to someone else.`}
           {carriedNote(fixes) && ` ${carriedNote(fixes)}`}
+          {tvIdsNote(ids) && ` ${tvIdsNote(ids)}`}
         </MessageBar>
       )}
       <p className="muted" style={{ fontSize: "13px", marginTop: 0 }}>

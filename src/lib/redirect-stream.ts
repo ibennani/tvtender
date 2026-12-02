@@ -1,7 +1,7 @@
 import { decryptSecret } from "./crypto";
 import { recordPlay } from "./activity";
-import { db } from "./db";
 import { authenticatePlayer, noStore, playerChannelWhere, providerStreamUrl } from "./player";
+import { channelForTvId } from "./tv-ids";
 
 /**
  * Shared by /live/... and /timeshift/...: checks the player login and that the channel is
@@ -21,12 +21,15 @@ export async function redirectToProvider(
 
   const m = /^(\d+)(?:\.(ts|m3u8))?$/.exec(file);
   if (!m) return new Response("Not found", noStore({ status: 404 }));
-  const hubId = Number(m[1]); // our stable id; the provider gets its own stream id
+  const tvId = Number(m[1]); // this TV's id for the channel; the provider gets its own stream id
   const ext = m[2] ?? "ts";
 
-  const visible = await db.channel.findFirst({
-    where: { ...playerChannelWhere(ctx), hubId },
-    select: { id: true, streamId: true, streamUrlEnc: true, name: true, displayName: true },
+  const visible = await channelForTvId(ctx.login.id, tvId, playerChannelWhere(ctx), {
+    id: true,
+    streamId: true,
+    streamUrlEnc: true,
+    name: true,
+    displayName: true,
   });
   if (!visible) return new Response("Not found", noStore({ status: 404 }));
 

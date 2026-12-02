@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { countFixes } from "@/lib/carry-fixes";
 import { carriedNote } from "@/lib/carry-fixes";
+import { tvIdsNote } from "@/lib/tv-ids";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { decryptSecret } from "@/lib/crypto";
@@ -67,11 +68,11 @@ export default async function SourceDetail({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; ok?: string; fixes?: string }>;
+  searchParams: Promise<{ error?: string; ok?: string; fixes?: string; ids?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
-  const { error, ok, fixes } = await searchParams;
+  const { error, ok, fixes, ids } = await searchParams;
 
   const source = await db.source.findUnique({
     where: { id },
@@ -148,7 +149,7 @@ export default async function SourceDetail({
         </form>
       </div>
       {error && ERRORS[error] && <MessageBar tone="error">{ERRORS[error]}</MessageBar>}
-      {ok && NOTICES[ok] && <MessageBar tone="success">{NOTICES[ok]}{carriedNote(fixes) && ` ${carriedNote(fixes)}`}</MessageBar>}
+      {ok && NOTICES[ok] && <MessageBar tone="success">{NOTICES[ok]}{carriedNote(fixes) && ` ${carriedNote(fixes)}`}{tvIdsNote(ids) && ` ${tvIdsNote(ids)}`}</MessageBar>}
       {source.lastError && (
         <MessageBar tone="error" title="Last error" dismissible={false}><span style={{ wordBreak: "break-word" }}>{source.lastError}</span></MessageBar>
       )}

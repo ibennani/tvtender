@@ -6,7 +6,7 @@ import { TONE_ICON, type Tone } from "./Status";
 
 // Query parameters that only carry a one-off message; dropped when the message is dismissed so a
 // refresh doesn't bring it back.
-const MESSAGE_PARAMS = ["ok", "error", "n", "tv", "fixes"];
+const MESSAGE_PARAMS = ["ok", "error", "n", "tv", "fixes", "ids"];
 
 /** Fluent-style message bar: tinted strip with an icon, text and an optional close button. */
 export function MessageBar({
