@@ -108,6 +108,9 @@
 
   a.soon { text-decoration: none; }
   a.soon:hover { color: var(--text); border-color: var(--muted); }
+  a.coffee { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); text-decoration: none; }
+  a.coffee:hover { color: var(--text); border-color: #ffdd00; }
+  a.coffee svg { flex: none; }
   .soon .short { display: none; }
   @media (max-width: 860px) {
     .soon .long { display: none; } .soon .short { display: inline; }
@@ -301,6 +304,7 @@ curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install
     <span>Self-hosted IPTV management</span>
     <span class="spacer"></span>
     <span><a href="https://github.com/tvtender/tvtender">GitHub</a> · <a href="https://github.com/tvtender/tvtender/blob/main/LICENSE">AGPL-3.0</a></span>
+    <a class="coffee" href="https://buymeacoffee.com/incomplete_index" rel="noopener" title="Support TV Tender on Buy Me a Coffee"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Z" fill="#ffdd00"/><path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="#ffdd00" stroke-width="2"/><path d="M8 2.5c-.8 1 .8 2 0 3M12 2.5c-.8 1 .8 2 0 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Buy me a coffee</a>
   </div>
 </footer>
 
