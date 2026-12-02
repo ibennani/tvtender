@@ -129,6 +129,8 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.waitForURL((u) => new URL(u).pathname.startsWith("/admin"));
     expect((await page.locator("header nav").count()) === 1, "not signed in after setup");
     // Done once: /setup now sends people to sign in, and the old code is gone.
+    // Leave the admin page first: with the cookie gone, its background prefetches would bounce to /login.
+    await page.goto("about:blank");
     await admin.clearCookies();
     await page.goto(`${B}/setup`);
     expect(new URL(page.url()).pathname === "/login", `setup still open: ${page.url()}`);
@@ -703,6 +705,15 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await until(async () => (await page.locator(".ignore-card table").count()) === 0, "list not cleared");
     expect((await days.inputValue()) === "3" && (await lib.isChecked()), "not restored");
     return "5 days + library off saved; 3 words (duplicate dropped), counts and preview shown; restored";
+  });
+  await step("Settings → About shows the version (a test build is a development build)", async () => {
+    await page.goto(`${B}/admin/settings#about`);
+    const row = await page.locator(".about-table tr", { hasText: "Version" }).innerText();
+    expect(/TV Tender \d+\.\d+\.\d+ \(development build\)/.test(row), `version row: ${row}`);
+    expect(!/What.s new/.test(row), "release-notes link on a development build");
+    await page.locator("#about").scrollIntoViewIfNeeded();
+    await shot("10c-settings-about");
+    return row.replace(/\s+/g, " ").trim();
   });
   await step("How to page", async () => {
     await page.goto(`${B}/admin/help`);

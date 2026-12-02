@@ -31,6 +31,9 @@ COPY --chown=node:node prisma ./prisma
 # Shown on Admin → Settings → About this server (the build workflow passes the commit).
 ARG APP_COMMIT=dev
 ENV APP_COMMIT=$APP_COMMIT
+# Set only by the release workflow (the tag's version); other builds show as development builds.
+ARG APP_VERSION=
+ENV APP_VERSION=$APP_VERSION
 COPY --chown=node:node scripts ./scripts
 COPY --chown=node:node docker-entrypoint.sh ./
 

@@ -9,6 +9,7 @@ import { guideStatus } from "@/lib/epg/refresh";
 import { envGuideDays, envLogoLibrary, GUIDE_DAYS_RANGE, loadGuideSettings } from "@/lib/guide-settings";
 import { playerHttpUrl } from "@/lib/player";
 import { timeAgo } from "@/lib/status";
+import { appVersion } from "@/lib/version";
 import { createGroup, deleteGroup, renameGroup } from "../users/group-actions";
 import { saveGuideSettings } from "./actions";
 
@@ -50,7 +51,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const ignoreRows = ignore.map((word) => ({ word, count: Number(byWord.get(word)?.count ?? 0), example: byWord.get(word)?.example ?? null }));
 
   const status = guideStatus();
-  const commit = process.env.APP_COMMIT && process.env.APP_COMMIT !== "dev" ? process.env.APP_COMMIT.slice(0, 7) : "development build";
+  const ver = appVersion();
   const notice = ok ? NOTICES[ok] : undefined;
 
   return (
@@ -188,7 +189,22 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <div className="table-wrap">
           <table className="dense about-table">
             <tbody>
-              <tr><th>Version</th><td>{commit}</td></tr>
+              <tr>
+                <th>Version</th>
+                <td>
+                  TV Tender {ver.version}
+                  {ver.release ? "" : " (development build)"}
+                  {ver.commit && <span className="muted"> · build {ver.commit}</span>}
+                  {ver.notesUrl && (
+                    <>
+                      {" · "}
+                      <a href={ver.notesUrl} target="_blank" rel="noreferrer">
+                        What&apos;s new
+                      </a>
+                    </>
+                  )}
+                </td>
+              </tr>
               <tr><th>Address</th><td>{publicUrl ?? <span className="muted">not set (PUBLIC_URL)</span>}</td></tr>
               <tr>
                 <th>Plain-http address for TV apps</th>

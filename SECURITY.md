@@ -5,7 +5,7 @@
 Please **don't** open a public issue for a security problem. Report it privately on GitHub instead:
 the repository's **Security** tab → **Report a vulnerability**. Only the maintainers can see it.
 
-Include what you found, how to reproduce it, and which build you run (Admin → Settings → About this
+Include what you found, how to reproduce it, and which version you run (Admin → Settings → About this
 server shows it). Don't include real provider addresses, playlist links or logins; made-up ones show the problem just
 as well.
 

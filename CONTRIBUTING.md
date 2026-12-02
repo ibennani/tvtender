@@ -14,7 +14,7 @@ with whatever subscription you bring and doesn't link to any.
 
 ## Bugs and ideas
 
-Open an issue with the template. For bugs, the build (Admin → Settings → About this server), how you
+Open an issue with the template. For bugs, the version (Admin → Settings → About this server), how you
 installed it, what you did and what happened is usually enough. `docker compose logs app` often shows the
 cause; check it for logins before pasting.
 

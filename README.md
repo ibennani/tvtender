@@ -241,7 +241,7 @@ End-to-end browser checks (no Postgres or Docker needed; everything is throwaway
 provider; see [e2e/README.md](e2e/README.md)):
 
 ```sh
-cd e2e && npm install && npm test   # builds the app, runs 42 admin/user/TV-app checks in Chrome
+cd e2e && npm install && npm test   # builds the app, runs 43 admin/user/TV-app checks in Chrome
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
