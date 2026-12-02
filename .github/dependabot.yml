@@ -10,6 +10,9 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
     ignore:
+      # Major versions (Next.js, TypeScript, …) are upgrades to plan and test, not monthly bumps.
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
       # The Prisma CLI is also pinned in the Dockerfile (migrations at start): bump all three together by hand.
       - dependency-name: "prisma"
       - dependency-name: "@prisma/client"
