@@ -14,6 +14,7 @@ on:
 permissions:
   contents: write
   packages: write
+  actions: write # to start the install-from-release test (a release made with GITHUB_TOKEN triggers no workflows)
 
 concurrency:
   group: release-${{ github.ref }}
@@ -73,3 +74,8 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" \
             install/install.sh install/docker-compose.yml install/backup.sh install/Caddyfile.example
+      - name: Test the real install of this release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run install-release.yml --ref main
