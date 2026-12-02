@@ -18,7 +18,7 @@ jobs:
       TVTENDER_SRC_DIR: ${{ github.workspace }}/install
       TVTENDER_SKIP_PULL: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build the image
         run: docker build -t tvtender:test .
 

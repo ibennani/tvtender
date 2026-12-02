@@ -1,6 +1,7 @@
 name: Release
 
-# Push a version tag to release:  git tag v0.1.0 && git push origin v0.1.0
+# To release: set "version" in package.json and add a CHANGELOG.md section, commit, then push a matching tag:
+#   git tag v0.2.0 && git push origin v0.2.0
 # Builds the image for amd64 and arm64 (Raspberry Pi 4/5, ARM VPSs) and publishes it as
 # ghcr.io/<owner>/<repo>:0.1.0, :0.1 and :latest, then creates the GitHub release with the install files
 # attached (the installer downloads them from releases/latest). Run it by hand to test the build without
@@ -24,22 +25,27 @@ jobs:
     env:
       PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - name: Tag matches package.json
+        if: env.PUBLISH == 'true'
+        run: |
+          v=$(node -p "require('./package.json').version")
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::Tag $GITHUB_REF_NAME but package.json says $v"; exit 1; }
       - name: Install files are valid
         run: |
           sh -n install/install.sh
           sh -n install/backup.sh
           POSTGRES_PASSWORD=x APP_SECRET=x docker compose -f install/docker-compose.yml --profile http --profile https config -q
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}
           flavor: latest=false
@@ -48,7 +54,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ env.PUBLISH == 'true' }}
             type=sha,format=short
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -57,6 +63,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APP_COMMIT=${{ github.sha }}
+            APP_VERSION=${{ env.PUBLISH == 'true' && github.ref_name || '' }}
           cache-from: type=gha,scope=release
           cache-to: type=gha,scope=release,mode=max
       - name: GitHub release with the install files

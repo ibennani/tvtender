@@ -1,0 +1,41 @@
+# Monthly update pull requests, grouped so there are only a few each month. Each runs the build checks;
+# review and merge (app and Docker updates reach users with the next release).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The Prisma CLI is also pinned in the Dockerfile (migrations at start): bump all three together by hand.
+      - dependency-name: "prisma"
+      - dependency-name: "@prisma/client"
+  - package-ecosystem: npm
+    directory: /e2e
+    schedule: { interval: monthly }
+    groups:
+      e2e:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+    ignore:
+      # A new Node major needs testing first.
+      - dependency-name: "node"
+        update-types: [version-update:semver-major]
+  - package-ecosystem: docker-compose
+    directory: /install
+    schedule: { interval: monthly }
+    ignore:
+      # A Postgres major can't open the old one's data: upgrading needs a dump and restore, never just a new tag.
+      - dependency-name: "postgres"
+        update-types: [version-update:semver-major]

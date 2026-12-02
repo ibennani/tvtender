@@ -18,8 +18,8 @@ body:
   - type: input
     id: build
     attributes:
-      label: Build
-      description: Admin → Settings → About this server.
+      label: Version
+      description: Admin → Settings → About this server, e.g. "TV Tender 0.1.0 · build 4759b34".
     validations:
       required: true
   - type: dropdown
