@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.5.0 (2026-12-02)
 
 - Moving a TV to another playlist keeps its favourites: channels that clearly match by name keep the channel numbers (ids) the TV's app already knew, for that TV only. Other TVs are not affected. The move's message says how many channels carried over.
 
