@@ -179,8 +179,10 @@ all with comments.
   connection limit. Only channel starts are known (streams are redirects); history is kept 30 days.
 - **Admin alerts**: a provider down for 2+ hours, the guide refresh failing, a subscription about to expire, a
   backup address failing, or a TV not connecting for days. Alerts open once and clear by themselves.
-- **Stable channel ids.** TVs see TV Tender's own channel ids. When the provider renumbers channels, the sync
-  re-links them, so favourites and channel lists on the TV keep working.
+- **Favourites that stay.** TVs see TV Tender's own channel ids. When the provider renumbers channels, the sync
+  re-links them, so favourites and channel lists on the TV keep working. When you move a TV to another
+  playlist (even another provider), channels that clearly match by name keep the ids that TV already knew, so
+  its favourites carry over; other TVs are not affected.
 - **Fallback channel logos** from the [tv-logos](https://github.com/tv-logo/tv-logos) library or the guide
   feed's icons, and current **team logos** for single-team NFL, MLB, NBA and NHL channels. Logos are hotlinked:
   TVs load them from their source, and TV Tender stores and serves no images.
