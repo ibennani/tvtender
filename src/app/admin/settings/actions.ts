@@ -1,6 +1,6 @@
 "use server";
 
-// Admin → Settings: the guide section (days kept, tv-logos library, ignore words).
+// Admin → Settings: the guide section (days kept, tv-logos library, ignore words) and update checks.
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
@@ -8,6 +8,7 @@ import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { requestGuideRefresh } from "@/lib/epg/refresh";
 import { clampDays, guideSettings, loadGuideSettings, parseIgnoreWords } from "@/lib/guide-settings";
+import { checkForUpdates } from "@/lib/updates";
 
 export async function saveGuideSettings(formData: FormData) {
   const admin = await requireAdmin();
@@ -33,4 +34,25 @@ export async function saveGuideSettings(formData: FormData) {
   revalidatePath("/admin/settings");
   revalidatePath("/admin/guides");
   redirect(`/admin/settings?ok=${changed ? "guide" : "guideSame"}#guide`);
+}
+
+/** Settings → Updates → "Check for updates". */
+export async function checkUpdatesNow() {
+  await requireAdmin();
+  await checkForUpdates();
+  revalidatePath("/admin", "layout");
+  redirect("/admin/settings?ok=checked#updates");
+}
+
+/** Settings → Updates → "Check automatically once a month". Turning it on checks straight away. */
+export async function saveAutoCheck(formData: FormData) {
+  const admin = await requireAdmin();
+  const autoCheck = formData.get("autoCheck") === "on";
+  const before = await db.updateCheck.findUnique({ where: { id: 1 }, select: { autoCheck: true } });
+  if ((before?.autoCheck ?? false) === autoCheck) redirect("/admin/settings?ok=updatesSame#updates");
+  await db.updateCheck.upsert({ where: { id: 1 }, create: { id: 1, autoCheck }, update: { autoCheck } });
+  await audit(admin.userId, "settings.updates", undefined, { autoCheck });
+  if (autoCheck) await checkForUpdates();
+  revalidatePath("/admin", "layout");
+  redirect(`/admin/settings?ok=${autoCheck ? "autoOn" : "autoOff"}#updates`);
 }

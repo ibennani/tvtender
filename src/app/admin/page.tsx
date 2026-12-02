@@ -8,6 +8,8 @@ import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { serviceStatus, timeAgo } from "@/lib/status";
 import { userLabel } from "@/lib/users";
+import { updateState } from "@/lib/updates";
+import { MessageBar } from "@/components/MessageBar";
 
 const statusSelect = {
   id: true,
@@ -27,6 +29,7 @@ const small = { fontSize: "0.9rem" } as const;
 /** Admin home: "is everyone OK?" Alerts (only when there are some), people, then playlists. */
 export default async function AdminHome() {
   await requireAdmin(); // layouts and pages render in parallel, so guard the page too
+  const upd = await updateState();
   const now = Date.now();
   const [alerts, { idleDays, expiryDays }, people, playlists, channels, programs, lastSync] = await Promise.all([
     openAlerts(),
@@ -79,6 +82,12 @@ export default async function AdminHome() {
   return (
     <>
       <h1>Home</h1>
+
+      {upd.available && (
+        <MessageBar tone="info">
+          TV Tender {upd.latest} is available (this server runs {upd.current}). <Link href="/admin/settings#updates">How to update</Link>
+        </MessageBar>
+      )}
 
       {!setupDone && (
         <div className="card" style={{ borderColor: "var(--accent)", marginBottom: "1rem" }}>

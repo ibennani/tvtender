@@ -1,3 +1,4 @@
+import { Circle, CircleArrowUp, CircleCheck } from "lucide-react";
 import { AlertRules } from "@/components/AlertRules";
 import { MessageBar } from "@/components/MessageBar";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -11,7 +12,8 @@ import { playerHttpUrl } from "@/lib/player";
 import { timeAgo } from "@/lib/status";
 import { appVersion } from "@/lib/version";
 import { createGroup, deleteGroup, renameGroup } from "../users/group-actions";
-import { saveGuideSettings } from "./actions";
+import { UPDATE_COMMAND, updateState } from "@/lib/updates";
+import { checkUpdatesNow, saveAutoCheck, saveGuideSettings } from "./actions";
 
 const NOTICES: Record<string, [string, "success" | "info"]> = {
   guide: ["Guide settings saved. Every playlist is matched again within a minute or two; check Guide matches afterwards.", "success"],
@@ -20,6 +22,10 @@ const NOTICES: Record<string, [string, "success" | "info"]> = {
   groupAdded: ["Group added. Pick it in the Group dropdown on each person's card (People).", "success"],
   groupRenamed: ["Group renamed.", "success"],
   groupDeleted: ["Group deleted. Its people are now in No group.", "success"],
+  checked: ["Checked for updates.", "info"],
+  autoOn: ["Monthly update check turned on, and checked just now.", "success"],
+  autoOff: ["Monthly update check turned off. Nothing is sent to GitHub unless you click Check for updates.", "success"],
+  updatesSame: ["No change to the update setting.", "info"],
 };
 const ERRORS: Record<string, string> = {
   days: "Enter the days of guide to keep (1 to 14).",
@@ -31,11 +37,12 @@ const small = { fontSize: "13px" } as const;
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAdmin();
   const { ok, error } = await searchParams;
-  const [guide, alerts, groups, publicUrl] = await Promise.all([
+  const [guide, alerts, groups, publicUrl, upd] = await Promise.all([
     loadGuideSettings(),
     alertSettings(),
     db.userGroup.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { users: true } } } }),
     Promise.resolve(process.env.PUBLIC_URL?.replace(/\/+$/, "") || null),
+    updateState(),
   ]);
 
   // Ignore words: how many channel names contain each (as text), with one example and how it now reads.
@@ -62,6 +69,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <a href="#guide">Guide</a>
           <a href="#alerts">Alerts</a>
           <a href="#groups">Groups</a>
+          <a href="#updates">Updates</a>
           <a href="#about">About</a>
         </nav>
       </div>
@@ -181,6 +189,68 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <form action={createGroup} className="row-form">
           <input name="name" required maxLength={40} placeholder="New group, e.g. Family" aria-label="New group name" />
           <SubmitButton className="secondary" pendingText="Adding…">+ Add group</SubmitButton>
+        </form>
+      </div>
+
+      <h2 id="updates">Updates</h2>
+      <div className="card">
+        {upd.available ? (
+          <div className="update-status">
+            <CircleArrowUp className="tone-info" size={18} aria-hidden />
+            <span>
+              <strong>TV Tender {upd.latest} is available.</strong> This server runs {upd.current}.
+              {upd.latestUrl && (
+                <>
+                  {" "}
+                  <a href={upd.latestUrl} target="_blank" rel="noreferrer">What&apos;s new</a>
+                </>
+              )}
+            </span>
+          </div>
+        ) : upd.latest ? (
+          <div className="update-status">
+            <CircleCheck className="tone-success" size={18} aria-hidden />
+            <span>Up to date: {upd.current} is the newest release.</span>
+          </div>
+        ) : (
+          <div className="update-status muted">
+            <Circle size={18} aria-hidden />
+            <span>Not checked yet.</span>
+          </div>
+        )}
+        {upd.error && (
+          <p className="tone-warning" style={{ margin: "6px 0 0", ...small }}>
+            The last check didn&apos;t work: {upd.error}.
+          </p>
+        )}
+        {upd.available && (
+          <label className="update-command">
+            <span className="sub">To update, run the installer again in the server&apos;s TV Tender folder. It keeps your settings and data:</span>
+            <input readOnly value={UPDATE_COMMAND} className="code-input" aria-label="Update command" />
+          </label>
+        )}
+        <div className="row-form" style={{ justifyContent: "space-between", marginTop: 12 }}>
+          <span className="muted" style={small}>
+            {upd.checkedAt ? <>Last checked {timeAgo(upd.checkedAt)}.</> : "Asks GitHub for the newest release. Nothing is installed automatically."}
+          </span>
+          <form action={checkUpdatesNow}>
+            <SubmitButton className="secondary" pendingText="Checking…">Check for updates</SubmitButton>
+          </form>
+        </div>
+        <form action={saveAutoCheck} className="settings-form" style={{ marginTop: 12 }}>
+          <label className="setting-row">
+            <span>
+              Check automatically once a month
+              <span className="sub">
+                Off: GitHub is only asked when you click Check for updates. On: also once a month. Either way, Home shows a
+                note when a newer version is known.
+              </span>
+            </span>
+            <input type="checkbox" className="switch" role="switch" name="autoCheck" defaultChecked={upd.autoCheck} aria-label="Check automatically once a month" />
+          </label>
+          <div className="row-form" style={{ justifyContent: "flex-end" }}>
+            <SubmitButton className="secondary" pendingText="Saving…">Save</SubmitButton>
+          </div>
         </form>
       </div>
 

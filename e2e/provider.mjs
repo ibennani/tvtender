@@ -72,6 +72,11 @@ export function startProvider(port) {
         server_info: { timezone: "UTC" },
       }));
     }
+    // Stand-in for GitHub's "latest release" (Settings → Updates): always newer than the app.
+    if (u.pathname === "/github/releases/latest") {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ tag_name: "v9.9.0", html_url: "https://github.com/tvtender/tvtender/releases/tag/v9.9.0" }));
+    }
     const espn = /^\/espn\/(.+)\/scoreboard$/.exec(u.pathname);
     if (espn) {
       res.setHeader("content-type", "application/json");

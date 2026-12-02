@@ -74,6 +74,8 @@ The provider's connection limit still applies across every player using that pla
 
 Run the installer again. It fetches the latest release, pulls the new images and restarts, keeping `.env` and
 your data. Database changes are applied on start. (By hand: `docker compose pull && docker compose up -d`.)
+Admin → Settings → Updates tells you when there is a new version: click Check for updates, or turn on the
+monthly check (off by default).
 
 ### Backups
 
@@ -241,7 +243,7 @@ End-to-end browser checks (no Postgres or Docker needed; everything is throwaway
 provider; see [e2e/README.md](e2e/README.md)):
 
 ```sh
-cd e2e && npm install && npm test   # builds the app, runs 43 admin/user/TV-app checks in Chrome
+cd e2e && npm install && npm test   # builds the app, runs 44 admin/user/TV-app checks in Chrome
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

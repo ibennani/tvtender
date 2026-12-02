@@ -5,6 +5,7 @@ import { db } from "./lib/db";
 import { runDueGuides } from "./lib/epg/refresh";
 import { loadGuideSettings } from "./lib/guide-settings";
 import { failStaleRuns, runDueChecks, runDueSyncs } from "./lib/sync";
+import { runDueUpdateCheck } from "./lib/updates";
 
 if (process.env.NEXT_PHASE !== "phase-production-build" && process.env.DISABLE_SCHEDULER !== "1") {
   // On startup any RUNNING row is from a previous process.
@@ -29,6 +30,7 @@ if (process.env.NEXT_PHASE !== "phase-production-build" && process.env.DISABLE_S
       await runDueGuides();
       await pruneActivity();
       await evaluateAlerts();
+      await runDueUpdateCheck(); // only when an admin turned on the monthly check
     } catch (err) {
       console.error("[scheduler]", err);
     } finally {

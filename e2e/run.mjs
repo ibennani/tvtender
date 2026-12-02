@@ -99,7 +99,7 @@ ${boot}`);
   provider = await startProvider(providerPort);
   app = spawn(process.execPath, ["server.js"], {
     cwd: standalone,
-    env: { ...env, PORT: String(appPort), HOSTNAME: "127.0.0.1", SPORTS_SCHEDULE_URL: `http://127.0.0.1:${providerPort}/espn` },
+    env: { ...env, PORT: String(appPort), HOSTNAME: "127.0.0.1", SPORTS_SCHEDULE_URL: `http://127.0.0.1:${providerPort}/espn`, UPDATE_CHECK_URL: `http://127.0.0.1:${providerPort}/github/releases/latest` },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let appLog = "";

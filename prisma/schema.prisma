@@ -482,3 +482,18 @@ model SetupCode {
   codeHash  String
   createdAt DateTime @default(now())
 }
+
+/// Admin → Settings → Updates (row id 1). GitHub is only asked when an admin clicks "Check for updates"
+/// or turns on the monthly check; the answer is kept so the page and admin home can show it.
+model UpdateCheck {
+  id            Int       @id @default(1)
+  /// Check once a month without anyone clicking. Off until an admin turns it on.
+  autoCheck     Boolean   @default(false)
+  checkedAt     DateTime?
+  /// Newest release on GitHub at the last check, e.g. "0.4.0".
+  latestVersion String?
+  latestUrl     String?
+  /// Why the last check failed (null when it worked).
+  error         String?
+  updatedAt     DateTime  @updatedAt
+}

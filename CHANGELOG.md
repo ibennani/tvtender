@@ -2,6 +2,10 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- Admin → Settings → Updates: a "Check for updates" button, and an optional monthly check (off by default). When a newer version is known, Home shows a note and Settings shows the command that updates. Nothing is installed automatically, and GitHub is only asked when you click or turn on the monthly check.
+
 ## 0.3.0 (2026-12-02)
 
 - New logo: a house with a TV in it. In the menu bar, on the sign-in and setup pages, as the browser-tab icon and on tvtender.app; all formats are in `brand/`.

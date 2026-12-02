@@ -715,6 +715,30 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await shot("10c-settings-about");
     return row.replace(/\s+/g, " ").trim();
   });
+  await step("Settings → Updates: check finds a newer release; Home shows it; monthly check on and off", async () => {
+    await page.goto(`${B}/admin/settings#updates`);
+    expect((await page.locator(".update-status").innerText()).includes("Not checked yet"), "a new install had already checked");
+    expect(!(await page.locator('input[name="autoCheck"]').isChecked()), "monthly check is on by default");
+    await page.getByRole("button", { name: "Check for updates" }).click();
+    await page.waitForURL(/ok=checked/);
+    const status = await page.locator(".update-status").innerText();
+    expect(status.includes("TV Tender 9.9.0 is available"), `status: ${status}`);
+    expect((await page.locator('input[aria-label="Update command"]').inputValue()).includes("install.sh | sh"), "no update command");
+    await page.locator("#updates").scrollIntoViewIfNeeded();
+    await shot("10d-settings-updates");
+    await page.goto(`${B}/admin`);
+    await page.getByText("TV Tender 9.9.0 is available").waitFor();
+    await shot("06b-home-update");
+    await page.goto(`${B}/admin/settings#updates`);
+    await page.locator('input[name="autoCheck"]').check();
+    await page.locator('form:has(input[name="autoCheck"])').getByRole("button", { name: "Save" }).click();
+    await page.waitForURL(/ok=autoOn/);
+    expect(await page.locator('input[name="autoCheck"]').isChecked(), "monthly check didn't stay on");
+    await page.locator('input[name="autoCheck"]').uncheck();
+    await page.locator('form:has(input[name="autoCheck"])').getByRole("button", { name: "Save" }).click();
+    await page.waitForURL(/ok=autoOff/);
+    return "9.9.0 found and shown with the update command; Home note; monthly check saved on, then off";
+  });
   await step("How to page", async () => {
     await page.goto(`${B}/admin/help`);
     await page.locator("summary", { hasText: "Remove someone" }).click();
