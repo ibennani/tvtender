@@ -2,6 +2,11 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- Security: the app sends basic security headers itself (no framing, no MIME sniffing, same-origin referrer), so the one-command install has them too. Keys named `__proto__`, `constructor` or `prototype` in a provider's channel list (or the iptv-org index) are ignored (stream-json advisory GHSA-mjw6-4jj6-33hc).
+- README: how the Xtream protocol works and what it means for passwords (a TV can see the provider's login in the redirect; passwords travel in URLs), and a new "How it's built and tested" section.
+
 ## 0.5.0 (2026-12-02)
 
 - Moving a TV to another playlist keeps its favourites: channels that clearly match by name keep the channel numbers (ids) the TV's app already knew, for that TV only. Other TVs are not affected. The move's message says how many channels carried over.

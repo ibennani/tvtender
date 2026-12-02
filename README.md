@@ -199,12 +199,59 @@ all with comments.
         └──────────── video, straight from the provider ◄── 302 redirect
 ```
 
-TVs always see TV Tender as an Xtream Codes server, whatever kind of playlist is behind it. They get
-`player_api.php`, `get.php` (M3U), `xmltv.php` and `/live/…` stream URLs; each stream request is checked
-against the login and answered with a redirect to the provider.
+### The Xtream protocol, in short
+
+Most IPTV apps (TiviMate, IPTV Smarters and many others) speak **Xtream Codes**, usually just called
+"Xtream". It's named after the Xtream Codes server software and is often misspelled "Xtreme". It is a simple
+web protocol:
+
+1. The app is given a **server address, a username and a password**.
+2. It downloads the account details and channel list from `/player_api.php?username=…&password=…`, an M3U
+   playlist from `/get.php?username=…&password=…`, and the guide from `/xmltv.php?username=…&password=…`.
+3. To play a channel it opens `/live/<username>/<password>/<channel id>.ts` (catch-up:
+   `/timeshift/…`).
+
+The **username and password are part of every URL**. That is how the protocol works, not something an app or
+server can opt out of. Channel ids matter too: apps store favourites and recently watched channels by them.
+
+### What TV Tender does with it
+
+TVs always see TV Tender as an Xtream server, whatever kind of playlist is behind it. Each TV gets its own
+**TV login** made by TV Tender, never the provider's. TV Tender answers the channel list and guide itself (only
+the channels you allowed, with your fixes and its own stable channel ids). For each channel the TV starts, it
+checks the TV login and that this TV may watch that channel, then answers with a **redirect to the provider's
+stream URL**. The video goes straight from the provider to the TV and never passes through your server.
 
 Provider passwords, playlist URLs and stream URLs (which usually contain logins) are stored encrypted with your
 `APP_SECRET`.
+
+## How it's built and tested
+
+TV Tender is written by one person, with [Claude Code](https://claude.com/claude-code) as a coding assistant
+(commits it helped with say so). I decide the design, review every change, and run it every day for my own
+family's TVs. Nothing is released until the checks below pass.
+
+- **End-to-end browser test** ([e2e/](e2e/README.md)): 45 steps in a real Chrome against the production build,
+  a throwaway Postgres and a fake Xtream provider. It covers first-run setup, sign-in, playlists of every kind,
+  categories, the guide, people and players, the TV-app endpoints (`player_api.php`, `get.php`, `xmltv.php`,
+  `/live/` redirects), alerts, moving a TV to another provider, a signed-in family member who must not reach the
+  admin, and sign-out. Any failed step, page error, console error or 5xx/404 fails the run. It runs before
+  every release, and again on phone-sized screens after layout changes.
+- **On every push and pull request** ([build.yml](.github/workflows/build.yml)): schema check, type check and a
+  Docker image build.
+- **Install test** ([install-test.yml](.github/workflows/install-test.yml)): runs the real installer in a fresh
+  VM, in plain-http and HTTPS mode. It checks that the app port is closed to the network, `.env` is private
+  (600), a backup works, and running the installer again keeps the existing secrets. It also checks that
+  installing into a new folder next to old data stops instead of overwriting anything.
+- **Every release** ([release.yml](.github/workflows/release.yml)): a tag must match the version in
+  `package.json`. It builds amd64 and arm64 images and a GitHub release with the install files. It then
+  installs that release the way a new user would
+  ([install-release.yml](.github/workflows/install-release.yml)).
+- **Dependencies** ([dependabot.yml](.github/dependabot.yml)): monthly update pull requests that go through the
+  same checks. Major upgrades (Next.js, Prisma, Postgres, Node) are done by hand and tested, never merged
+  automatically.
+- **Database changes** are Prisma migrations, applied at start-up. A migration is never edited once it has been
+  released. Every release lists its changes in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security notes
 
@@ -221,8 +268,21 @@ Provider passwords, playlist URLs and stream URLs (which usually contain logins)
   works once and is rate-limited.
 - Behind Cloudflare, keep challenges (Bot Fight Mode, "I'm Under Attack", challenge rules) away from
   `/player_api.php`, `/get.php`, `/xmltv.php`, `/live/` and `/timeshift/`: TV apps can't solve them.
-- Treat player logins like passwords: anyone who has one can use that subscription. Revoke a lost device's
+- Treat TV logins like passwords: anyone who has one can use that subscription. Revoke a lost device's
   login from its person's card.
+- **A TV can see the provider's login.** The redirect for each channel is the provider's own stream URL, and
+  Xtream URLs contain the provider's username and password. So anyone who has a TV login can find the provider
+  login by looking at the redirect. This is the price of never sending video through your server. Revoking a
+  TV login stops it working in TV Tender, but whoever had it may still know the provider login. If that
+  matters, change the password at the provider and update the playlist in TV Tender.
+- **Passwords in URLs end up in logs.** TV logins travel in every request URL (see "The Xtream protocol, in
+  short"). The bundled proxy keeps no access log. With your own proxy, keep them out of its logs (the example
+  Caddyfile does).
+- The plain-http address for TV apps (`PLAYER_HTTP_URL`, for apps that can't follow https-to-http redirects)
+  sends TV logins unencrypted. Use it only when an app needs it. Most providers' stream URLs are plain http
+  anyway.
+- The app sends basic security headers itself (no framing, no MIME sniffing, a same-origin referrer policy).
+  Add HSTS at your HTTPS proxy if you want it (the example Caddyfile does).
 
 Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 
@@ -245,7 +305,7 @@ End-to-end browser checks (no Postgres or Docker needed; everything is throwaway
 provider; see [e2e/README.md](e2e/README.md)):
 
 ```sh
-cd e2e && npm install && npm test   # builds the app, runs 44 admin/user/TV-app checks in Chrome
+cd e2e && npm install && npm test   # builds the app, runs 45 admin/user/TV-app checks in Chrome
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

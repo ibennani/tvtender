@@ -136,8 +136,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(new URL(page.url()).pathname === "/login", `setup still open: ${page.url()}`);
     return "wrong code refused; admin created and signed in; /setup closed afterwards";
   });
-  await step("Login page: wrong password is refused", async () => {
-    await page.goto(`${B}/login`);
+  await step("Login page: wrong password is refused; security headers are sent", async () => {
+    const h = (await page.goto(`${B}/login`)).headers();
+    expect(h["x-frame-options"] === "DENY" && h["x-content-type-options"] === "nosniff", "security headers missing");
+    expect((h["content-security-policy"] ?? "").includes("frame-ancestors 'none'"), "frame-ancestors missing");
     await page.fill('input[name="email"]', "admin@test.local");
     await page.fill('input[name="password"]', "wrong-password-123");
     await page.click('button:has-text("Sign in")');

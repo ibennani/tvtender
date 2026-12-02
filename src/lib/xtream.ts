@@ -8,6 +8,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import StreamArray from "stream-json/streamers/StreamArray";
 import { decryptSecret } from "./crypto";
 import { db } from "./db";
+import { safeJsonOptions } from "./safe-json";
 
 // Xtream Codes "player_api.php" client. Video is never fetched here: only account info,
 // categories and channel lists. A source has several base URLs because providers rotate
@@ -230,7 +231,7 @@ export async function streamLiveStreams(source: SourceWithUrls, onItem: (item: X
       if ((await stat(path)).size === 0) throw new Error("provider returned an empty channel list");
     });
 
-    const parser = StreamArray.withParser();
+    const parser = StreamArray.withParser(safeJsonOptions);
     const input = createReadStream(path);
     input.on("error", (err) => parser.destroy(err));
     input.pipe(parser);

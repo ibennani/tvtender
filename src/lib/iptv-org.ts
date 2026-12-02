@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import StreamArray from "stream-json/streamers/StreamArray";
 import { compact } from "./names";
+import { safeJsonOptions } from "./safe-json";
 
 const API = "https://iptv-org.github.io/api";
 const TTL_MS = 24 * 3_600_000;
@@ -56,7 +57,7 @@ async function streamJson<T>(file: string, onItem: (item: T) => void): Promise<n
     cache: "no-store",
   });
   if (!res.ok || !res.body) throw new Error(`${file}: HTTP ${res.status}`);
-  const parser = StreamArray.withParser();
+  const parser = StreamArray.withParser(safeJsonOptions);
   const body = Readable.fromWeb(res.body as unknown as WebReadableStream);
   body.on("error", (err) => parser.destroy(err));
   body.pipe(parser);
