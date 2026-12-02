@@ -1,0 +1,34 @@
+name: Install from the latest release
+
+# The exact command from the README, on fresh Intel and ARM machines: downloads install.sh from the latest
+# release, which pulls the public image. Runs after every release, and by hand.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      CI: "true"
+    steps:
+      - name: Install with the one-line command
+        run: curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install.sh | DOMAIN= sh | tee install.log
+      - name: Check it
+        run: |
+          set -eu
+          uname -m
+          lan=$(hostname -I | awk '{print $1}')
+          grep -q "Setup code:  [A-Z0-9]\{4\}-[A-Z0-9]\{4\}" install.log
+          curl -fsS http://$lan:3100/api/health
+          curl -fsS http://$lan:3100/setup | grep -q "Welcome to TV Tender"
+          docker image inspect ghcr.io/tvtender/tvtender:latest -f '{{.Architecture}}'
+      - name: Logs on failure
+        if: failure()
+        run: cd $HOME/tvtender && docker compose logs --no-color | tail -n 80
