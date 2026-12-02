@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.2.0 (2026-12-02)
 
 - Admin → Settings → About shows the version (with a link to its release notes) and the build.
 - Monthly dependency updates (Dependabot) and current versions of the GitHub Actions used to build and test.
