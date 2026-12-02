@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.4.0 (2026-12-02)
 
 - Admin → Settings → Updates: a "Check for updates" button, and an optional monthly check (off by default). When a newer version is known, Home shows a note and Settings shows the command that updates. Nothing is installed automatically, and GitHub is only asked when you click or turn on the monthly check.
 
