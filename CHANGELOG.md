@@ -6,6 +6,7 @@ What changed in each release. Updating: run the installer again (see the README)
 
 - Admin → Settings → About shows the version (with a link to its release notes) and the build.
 - Monthly dependency updates (Dependabot) and current versions of the GitHub Actions used to build and test.
+- Built-in HTTPS and home-network proxy: Caddy 2.11 (was 2.8).
 
 ## 0.1.0 (2026-12-01)
 
