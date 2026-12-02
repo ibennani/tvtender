@@ -132,8 +132,8 @@
     </a>
     <nav aria-label="Sections">
       <a href="#features">Features</a>
-      <a href="#screens">Screens</a>
       <a href="#how">How it works</a>
+      <a href="#screens">Screens</a>
       <a href="#start">Quick start</a>
     </nav>
     <span class="spacer"></span>
@@ -160,33 +160,9 @@
     </div>
   </div>
 
-  <section>
-    <div class="wrap">
-      <h2>Bring your own subscription</h2>
-      <p class="sub">TV Tender doesn't sell or include any content. It sits between the subscriptions you have and the TVs that use them, and makes them easy to run for people who never touch the settings.</p>
-      <div class="pillars">
-        <div class="pillar">
-          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
-          <strong>No video through your server</strong>
-          <p>Players get a redirect and stream straight from the provider. A 1 GB VPS handles a whole family.</p>
-        </div>
-        <div class="pillar">
-          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 22h8"/></svg></div>
-          <strong>Works with the apps you use</strong>
-          <p>Every TV sees a standard Xtream Codes server: TiviMate, IPTV Smarters, or any app with an Xtream login.</p>
-        </div>
-        <div class="pillar">
-          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg></div>
-          <strong>Your server, your data</strong>
-          <p>Provider logins are encrypted in your own Postgres. No accounts with us, no telemetry, no cloud.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
   <section id="features">
     <div class="wrap">
-      <h2>Everything a family's TVs need</h2>
+      <h2>Everything you need to manage a family's TV</h2>
       <p class="sub">Built for one person looking after other people's TVs, often far away.</p>
       <div class="features">
         <div class="feature">
@@ -229,6 +205,45 @@
     </div>
   </section>
 
+  <section id="how">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="sub">TV Tender looks like an Xtream Codes server to every TV. It hands out the channel list and guide, and redirects each channel to the provider.</p>
+      <div class="flow">
+        <div class="node"><strong>TV app</strong><span>TiviMate, Smarters…</span></div>
+        <div class="arrow"><b>⇄</b>login, channels,<br>guide</div>
+        <div class="node hub"><strong>TV Tender</strong><span>your server</span></div>
+        <div class="arrow"><b>⇄</b>sync a few<br>times a day</div>
+        <div class="node"><strong>Your provider</strong><span>Xtream Codes or M3U</span></div>
+      </div>
+      <div class="video">Video streams straight from the provider to the TV (a redirect), never through TV Tender.</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Bring your own subscription</h2>
+      <p class="sub">TV Tender doesn't sell or include any content. It sits between the subscriptions you have and the TVs that use them, and makes them easy to run for people who never touch the settings.</p>
+      <div class="pillars">
+        <div class="pillar">
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+          <strong>No video through your server</strong>
+          <p>Players get a redirect and stream straight from the provider. A 1 GB VPS handles a whole family.</p>
+        </div>
+        <div class="pillar">
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 22h8"/></svg></div>
+          <strong>Works with the apps you use</strong>
+          <p>Every TV sees a standard Xtream Codes server: TiviMate, IPTV Smarters, or any app with an Xtream login.</p>
+        </div>
+        <div class="pillar">
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg></div>
+          <strong>Your server, your data</strong>
+          <p>Provider logins are encrypted in your own Postgres. No accounts with us, no telemetry, no cloud.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="screens">
     <div class="wrap">
       <h2>A quiet admin, not a control room</h2>
@@ -251,21 +266,6 @@
           <figcaption><strong>Guide refresh.</strong> Every feed downloaded, matched and stored, with progress you can see.</figcaption>
         </figure>
       </div>
-    </div>
-  </section>
-
-  <section id="how">
-    <div class="wrap">
-      <h2>How it works</h2>
-      <p class="sub">TV Tender looks like an Xtream Codes server to every TV. It hands out the channel list and guide, and redirects each channel to the provider.</p>
-      <div class="flow">
-        <div class="node"><strong>TV app</strong><span>TiviMate, Smarters…</span></div>
-        <div class="arrow"><b>⇄</b>login, channels,<br>guide</div>
-        <div class="node hub"><strong>TV Tender</strong><span>your server</span></div>
-        <div class="arrow"><b>⇄</b>sync a few<br>times a day</div>
-        <div class="node"><strong>Your provider</strong><span>Xtream Codes or M3U</span></div>
-      </div>
-      <div class="video">Video streams straight from the provider to the TV (a redirect), never through TV Tender.</div>
     </div>
   </section>
 
