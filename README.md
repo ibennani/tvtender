@@ -165,8 +165,9 @@ all with comments.
   provider's whole DNS list). Every call to the provider tries them in turn, starting with the one that last
   worked, and TVs are always sent to the address that worked most recently. When one goes down they move to a
   backup at their next channel change. Nothing changes on the TV: it only ever knows TV Tender's address.
-- **Category picker.** Hide everything nobody watches (a 50,000-channel provider becomes a few hundred). New
-  categories can be hidden automatically.
+- **Category picker.** Hide everything nobody watches (a 50,000-channel provider becomes a few hundred), or
+  don't import it at all: its channels aren't stored, so the database stays small and syncs are faster. New
+  categories can start visible, hidden or not imported.
 - **Guide (EPG).** Combines the provider's guide with free public feeds (epgshare01, i.mjh.nz presets, or any
   XMLTV URL) and matches channels automatically: guide ids, names, US/Canadian call signs, local stations by
   network, number and city, and regional sports networks. A review page shows unmatched channels with

@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.8.0 (2026-12-04)
 
 - Categories can be left out entirely: "Don't import" removes a category's channels and skips them at every sync, so hidden channels no longer fill the database. A playlist's Categories page offers "Don't import hidden categories" in one click (it asks first and says how many own-list entries and favourites use those channels), "Don't import matching" next to the keyword search, and per category. Showing such a category imports it again with a sync started right away. New categories can now start visible, hidden or not imported.
 
