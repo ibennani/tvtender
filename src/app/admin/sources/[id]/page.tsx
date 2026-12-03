@@ -27,6 +27,7 @@ import { addFeed, refreshGuideNow } from "@/app/admin/guides/actions";
 import { createPlayerLogin, deletePlayerLogin, movePlayerLogin, revokePlayerLogin } from "../player-actions";
 import { userLabel } from "@/lib/users";
 import { SubmitButton } from "@/components/SubmitButton";
+import { streamsInUse } from "@/lib/streams";
 
 const ERRORS: Record<string, string> = {
   test: "Connection test failed. See the error below.",
@@ -179,8 +180,17 @@ export default async function SourceDetail({
           <div className="label">Subscription expires</div>
         </div>
         <div className="stat">
-          <div className="value">{source.maxConnections ?? "—"}</div>
-          <div className="label">Streams at once</div>
+          <div className="value">
+            {streamsInUse(source) != null ? (
+              <>{streamsInUse(source)} <span className="of">of {source.maxConnections ?? "?"} in use</span></>
+            ) : (
+              source.maxConnections ?? "—"
+            )}
+          </div>
+          <div className="label">
+            Streams at once
+            {streamsInUse(source) != null && ` · checked ${Math.max(1, Math.round((Date.now() - source.activeCheckedAt!.getTime()) / 60_000))} min ago`}
+          </div>
         </div>
         <div className="stat owner" id="owner">
           {activePlayers === 0 ? (

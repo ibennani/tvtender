@@ -82,7 +82,14 @@ export async function testSource(sourceId: string) {
     const { result: info, baseUrl } = await getAccountInfo(source);
     await db.source.update({
       where: { id: sourceId },
-      data: { expiresAt: info.expiresAt, maxConnections: info.maxConnections, lastError: null, lastCheckedAt: new Date() },
+      data: {
+        expiresAt: info.expiresAt,
+        maxConnections: info.maxConnections,
+        activeConnections: info.activeConnections,
+        activeCheckedAt: new Date(),
+        lastError: null,
+        lastCheckedAt: new Date(),
+      },
     });
     return { ok: true as const, info, baseUrl };
   } catch (err) {

@@ -46,17 +46,21 @@ export function touchLogin(req: Request, login: Login, isStream: boolean) {
     .catch(() => {});
 }
 
-/** A channel was started (live or catch-up). Repeated starts of the same channel within a minute count once. */
-export function recordPlay(req: Request, loginId: string, channel: string) {
+/**
+ * A channel was started (live or catch-up). Repeated starts of the same channel within a minute count
+ * once. Returns false for such a repeat.
+ */
+export function recordPlay(req: Request, loginId: string, channel: string): boolean {
   const now = Date.now();
   const prev = lastPlay.get(loginId);
-  if (prev && prev.channel === channel && now - prev.at < PLAY_DEDUPE_MS) return;
+  if (prev && prev.channel === channel && now - prev.at < PLAY_DEDUPE_MS) return false;
   lastPlay.set(loginId, { channel, at: now });
   const at = new Date(now);
   void Promise.all([
     db.playerLogin.update({ where: { id: loginId }, data: { lastPlayAt: at, lastChannel: channel.slice(0, 200), lastPlayerUa: ua(req) } }),
     db.playerEvent.create({ data: { loginId, at, kind: "PLAY", channel: channel.slice(0, 200), country: country(req) } }),
   ]).catch(() => {});
+  return true;
 }
 
 /** The app downloaded its channel list (get.php or get_live_streams) or the guide (xmltv.php). */

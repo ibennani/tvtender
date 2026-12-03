@@ -8,6 +8,7 @@ import { ownerLabel, userLabel } from "./users";
 
 const DAY = 86_400_000;
 const KEEP_RESOLVED_DAYS = 30;
+const STREAMS_FULL_SHOW_MS = 3 * 3_600_000;
 
 export type AlertConfig = Omit<AlertSettings, "id" | "updatedAt">;
 
@@ -21,6 +22,7 @@ export const ALERT_DEFAULTS: AlertConfig = {
   mirrorDown: true,
   idleDevices: true,
   idleDays: 3,
+  streamsFull: false,
 };
 
 /** Allowed range for each number setting (the settings form and the save action both use it). */
@@ -57,6 +59,8 @@ async function detect(now: number, cfg: AlertConfig): Promise<Found[]> {
       lastError: true,
       lastSyncAt: true,
       expiresAt: true,
+      streamsFullAt: true,
+      streamsFullDetail: true,
       owner: { select: { name: true, email: true } },
       urls: { select: { url: true, lastOkAt: true, lastError: true } },
       syncLogs: { where: { type: "EPG", status: { not: "RUNNING" } }, orderBy: { startedAt: "desc" }, take: cfg.guideFailures, select: { status: true, message: true } },
@@ -116,6 +120,20 @@ async function detect(now: number, cfg: AlertConfig): Promise<Found[]> {
   }
 
   if (cfg.guideFailing) found.push(...(await guideHealth(now, sources)));
+
+  // A channel start that found every stream in use (streams.ts): shown for a few hours, then it clears.
+  if (cfg.streamsFull) {
+    for (const s of sources) {
+      if (!s.streamsFullAt || now - s.streamsFullAt.getTime() > STREAMS_FULL_SHOW_MS) continue;
+      found.push({
+        key: `streams:${s.id}`,
+        kind: "STREAMS_FULL",
+        title: `All streams were in use on ${s.name} (${ownerLabel(s.owner)})`,
+        detail: s.streamsFullDetail ?? undefined,
+        href: `/admin/sources/${s.id}`,
+      });
+    }
+  }
 
   if (!cfg.idleDevices) return found;
   const logins = await db.playerLogin.findMany({

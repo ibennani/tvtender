@@ -107,6 +107,12 @@ model Source {
   passwordEnc       String
   enabled           Boolean    @default(true)
   maxConnections    Int?
+  /// Streams in use on the account (the provider's active_cons) at activeCheckedAt.
+  activeConnections Int?
+  activeCheckedAt   DateTime?
+  /// Last time a channel start found every stream in use, and who was likely watching (STREAMS_FULL alert).
+  streamsFullAt     DateTime?
+  streamsFullDetail String?
   expiresAt         DateTime?
   lastSyncAt        DateTime?
   /// When the provider was last contacted (sync, test, hourly check or "Check now"), success or not.
@@ -369,6 +375,7 @@ enum AlertKind {
   EXPIRING
   IDLE_DEVICE
   MIRROR_DOWN
+  STREAMS_FULL
 }
 
 /// Admin alerts (src/lib/alerts.ts). One row per problem: opened when first detected, updated while it
@@ -403,6 +410,8 @@ model AlertSettings {
   mirrorDown       Boolean  @default(true)
   idleDevices      Boolean  @default(true)
   idleDays         Int      @default(3)
+  /// After each channel start, ask the provider how many streams are in use; alert when all are. Off by default.
+  streamsFull      Boolean  @default(false)
   updatedAt        DateTime @updatedAt
 }
 

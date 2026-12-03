@@ -43,6 +43,10 @@ export function AlertRules({ cfg }: { cfg: Awaited<ReturnType<typeof alertSettin
       <Rule name="idleDevices" on={cfg.idleDevices}>
         <KindIcon kind="IDLE_DEVICE" /> A player hasn&apos;t connected for <Num name="idleDays" value={cfg.idleDays} /> days
       </Rule>
+      <Rule name="streamsFull" on={cfg.streamsFull}>
+        <KindIcon kind="STREAMS_FULL" /> A player starts a channel while all of the subscription&apos;s streams are in use (the
+        provider is asked after each start; streams in use then show on People)
+      </Rule>
       <div className="list-row">
         <span className="hint" style={{ margin: 0 }}>
           Switch spare players off one by one on the People page. The expiry days also set when playlists show amber.

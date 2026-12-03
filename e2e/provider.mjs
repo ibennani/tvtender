@@ -30,6 +30,8 @@ const xmltvTime = (h) => new Date(Date.now() + h * 3600e3).toISOString().replace
 // Guide ids left out of the next downloads (GET /__drop?ch=CNN.us), like a feed that skips a channel.
 const dropped = new Set();
 let slowGuideMs = 0;
+// Streams in use the account check reports (GET /__active?n=2), for the streams-in-use checks.
+let activeCons = 0;
 function guide() {
   const withGuide = chans.filter((c) => c.epg_channel_id && !dropped.has(c.epg_channel_id));
   return `<?xml version="1.0"?><tv>${withGuide.map((c) => `<channel id="${c.epg_channel_id}"><display-name>${c.name}</display-name></channel>`).join("")}${withGuide
@@ -75,7 +77,7 @@ export function startProvider(port) {
       if (action === "get_live_streams") return res.end(JSON.stringify(user === "carol" ? carolChans : chans));
       if (action) return res.end("[]");
       return res.end(JSON.stringify({
-        user_info: { auth: 1, status: "Active", exp_date: exp, max_connections: "2", active_cons: "0", allowed_output_formats: ["ts", "m3u8"] },
+        user_info: { auth: 1, status: "Active", exp_date: exp, max_connections: "2", active_cons: String(activeCons), allowed_output_formats: ["ts", "m3u8"] },
         server_info: { timezone: "UTC" },
       }));
     }
@@ -92,6 +94,10 @@ export function startProvider(port) {
     }
     if (u.pathname === "/__drop") {
       dropped.add(u.searchParams.get("ch"));
+      return res.end("ok");
+    }
+    if (u.pathname === "/__active") {
+      activeCons = Number(u.searchParams.get("n") ?? 0);
       return res.end("ok");
     }
     if (u.pathname === "/__slowguide") {

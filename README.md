@@ -181,6 +181,8 @@ all with comments.
   connection limit. Only channel starts are known (streams are redirects); history is kept 30 days.
 - **Admin alerts**: a provider down for 2+ hours, the guide refresh failing, a subscription about to expire, a
   backup address failing, or a TV not connecting for days. Alerts open once and clear by themselves.
+  Optionally (off by default), TV Tender asks the provider how many streams are in use after each channel
+  start: the count shows on People, and an alert names the TVs when every stream was taken.
 - **Favourites that stay.** TVs see TV Tender's own channel ids. When the provider renumbers channels, the sync
   re-links them, so favourites and channel lists on the TV keep working. When you move a TV to another
   playlist (even another provider), channels that clearly match by name keep the ids that TV already knew, so
@@ -233,7 +235,7 @@ TV Tender is written by one person, with [Claude Code](https://claude.com/claude
 (commits it helped with say so). I decide the design, review every change, and run it every day for my own
 family's TVs. Nothing is released until the checks below pass.
 
-- **End-to-end browser test** ([e2e/](e2e/README.md)): 48 steps in a real Chrome against the production build,
+- **End-to-end browser test** ([e2e/](e2e/README.md)): 49 steps in a real Chrome against the production build,
   a throwaway Postgres and a fake Xtream provider. It covers first-run setup, sign-in, playlists of every kind,
   categories, the guide, people and players, the TV-app endpoints (`player_api.php`, `get.php`, `xmltv.php`,
   `/live/` redirects), alerts, moving a TV to another provider, a signed-in family member who must not reach the

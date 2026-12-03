@@ -645,6 +645,49 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     }, "extra feed not deleted", 20_000);
     return "NHL Network: 'NHL Network USA' offered (not chosen), applied, TVs get NHL Tonight; undone";
   });
+  await step("Streams in use (Settings → Alerts, off by default): checked after a channel start, alert when all are in use", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const play = (id) => admin.request.get(`${B}/live/${living.username}/${living.password}/${id}.ts`, { maxRedirects: 0 });
+    const setRule = async (on) => {
+      await page.goto(`${B}/admin/settings#alerts`);
+      const sw = page.locator('input[name="streamsFull"]');
+      if (on) expect(!(await sw.isChecked()), "streams-in-use rule should start off");
+      await sw.setChecked(on);
+      await Promise.all([page.waitForURL(/ok=alerts/), page.locator("form.rules").getByRole("button", { name: "Save" }).click()]);
+    };
+    await setRule(true);
+    // One stream in use: counted, no alert.
+    await admin.request.get(`${PROV}/__active?n=1`);
+    await play(101);
+    await until(async () => {
+      await page.goto(`${B}/admin/sources/${alice}`);
+      return /1 of 2 in use/.test(await page.locator(".stat", { hasText: "Streams at once" }).innerText());
+    }, "playlist page doesn't show 1 of 2 in use", 20_000);
+    // Both in use when the TV starts another channel: the alert names it.
+    await admin.request.get(`${PROV}/__active?n=2`);
+    await play(102);
+    let body = "";
+    await until(async () => {
+      await page.goto(`${B}/admin/alerts`);
+      body = await page.locator("main").innerText();
+      return /All streams were in use on Alice provider/.test(body);
+    }, "no streams-full alert", 20_000);
+    expect(/Living room started a channel while 2 of 2 streams were in use/.test(body), `alert detail: ${body.replace(/\s+/g, " ").slice(0, 600)}`);
+    await shot("09b-alert-streams");
+    await page.goto(`${B}/admin/users`);
+    expect((await page.locator(".status", { hasText: "2 of 2 streams in use" }).count()) >= 1, "People doesn't show 2 of 2 streams in use");
+    const info = await (await admin.request.get(`${B}/player_api.php?${q}`)).json();
+    expect(info.user_info.active_cons === "2", `TV sees active_cons ${info.user_info.active_cons}`);
+    // Off again: the alert clears and nothing is asked any more.
+    await setRule(false);
+    await admin.request.get(`${PROV}/__active?n=0`);
+    await page.goto(`${B}/admin/alerts`);
+    expect(!/All streams were in use/.test(await page.locator("main").innerText().then((t) => t.split(/Resolved|Cleared/i)[0])), "alert still open after turning the rule off");
+    // The TV's last channel was NHL Network before this step (People's activity check expects it).
+    const nhl = (await (await admin.request.get(`${B}/player_api.php?${q}&action=get_live_streams`)).json()).find((s) => s.name === "NHL Network");
+    await play(nhl.stream_id);
+    return "1 of 2 shown; at 2 of 2 the alert names Living room; People and active_cons show it; off clears it";
+  });
   await step("Sports page: scheduled games with the channels that show them, reruns left out", async () => {
     await page.goto(`${B}/admin/sports?source=${alice}`);
     const t = await text();

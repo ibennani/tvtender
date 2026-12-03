@@ -21,6 +21,7 @@ import { createPlayerLogin, movePlayerLogin, revokePlayerLogin } from "../source
 import { setUserGroup } from "./group-actions";
 import { allowSignIn, createManagedUser, createUser, deleteUser, removeSignIn, resetPassword, setUserDisabled } from "./actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import { streamsInUse } from "@/lib/streams";
 
 const ERRORS: Record<string, string> = {
   email: "Enter a valid email address.",
@@ -82,6 +83,8 @@ export default async function PeoplePage({
             enabled: true,
             expiresAt: true,
             maxConnections: true,
+            activeConnections: true,
+            activeCheckedAt: true,
             lastError: true,
             lastCheckedAt: true,
             lastSyncAt: true,
@@ -306,6 +309,18 @@ export default async function PeoplePage({
                       {` · ${players.length} player${players.length === 1 ? "" : "s"}`}
                       {streaming > 0 && ` · ${streaming} started a channel in the last 15 min`}
                     </span>
+                    {(() => {
+                      const inUse = streamsInUse(s);
+                      if (!inUse) return null;
+                      const full = s.maxConnections != null && inUse >= s.maxConnections;
+                      return (
+                        <Status
+                          tone={full ? "warning" : "neutral"}
+                          label={`${inUse}${s.maxConnections != null ? ` of ${s.maxConnections}` : ""} stream${inUse === 1 && s.maxConnections == null ? "" : "s"} in use`}
+                          title={`The provider's count, ${Math.max(1, Math.round((Date.now() - s.activeCheckedAt!.getTime()) / 60_000))} min ago`}
+                        />
+                      );
+                    })()}
                     {s.maxConnections != null && players.length > s.maxConnections && (
                       <Status tone="warning" label={`provider allows ${s.maxConnections} at once`} title="More players than the provider allows streams at once" />
                     )}

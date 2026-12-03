@@ -1,5 +1,6 @@
 import { decryptSecret } from "./crypto";
 import { recordPlay } from "./activity";
+import { checkStreamsAfterPlay } from "./streams";
 import { authenticatePlayer, noStore, playerChannelWhere, providerStreamUrl } from "./player";
 import { channelForTvId } from "./tv-ids";
 
@@ -42,6 +43,8 @@ export async function redirectToProvider(
     target = providerStreamUrl(ctx, kind, [...middle, `${visible.streamId}.${ext}`].join("/"));
   }
   if (!target) return new Response("No server URL configured", noStore({ status: 503 }));
-  recordPlay(req, ctx.login.id, `${visible.displayName ?? visible.name}${kind === "timeshift" ? " (catch-up)" : ""}`);
+  const started = recordPlay(req, ctx.login.id, `${visible.displayName ?? visible.name}${kind === "timeshift" ? " (catch-up)" : ""}`);
+  // Streams in use, if turned on (Settings → Alerts): asked of the provider shortly after the start.
+  if (started && ctx.source.type === "XTREAM") checkStreamsAfterPlay(ctx.source.id, ctx.login.id);
   return new Response(null, noStore({ status: 302, headers: { Location: target } }));
 }

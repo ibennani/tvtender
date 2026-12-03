@@ -7,6 +7,7 @@ import { OUTPUT_SELECT, listedChannels, listedGroups, type OutputChannel } from 
 import { authenticatePlayer, noStore, playerChannelWhere, publicUrl, visibleChannelWhere, type PlayerContext } from "@/lib/player";
 import { providerApiJson } from "@/lib/xtream";
 import { channelForTvId, tvIdOverrides } from "@/lib/tv-ids";
+import { streamsInUse } from "@/lib/streams";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,7 @@ function accountInfo(req: Request, ctx: PlayerContext, password: string) {
       status: "Active",
       exp_date: ctx.source.expiresAt ? String(Math.floor(ctx.source.expiresAt.getTime() / 1000)) : null,
       is_trial: "0",
-      active_cons: "0",
+      active_cons: String(streamsInUse(ctx.source) ?? 0), // the provider's count, when checked in the last 15 min
       created_at: String(Math.floor(ctx.login.createdAt.getTime() / 1000)),
       max_connections: String(ctx.source.maxConnections ?? 1),
       allowed_output_formats: ["m3u8", "ts"],
