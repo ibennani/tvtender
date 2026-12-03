@@ -112,6 +112,12 @@ export function startProvider(port) {
       });
       return res.end(`#EXTM3U\n${lines.join("\n")}\n`);
     }
+    // A second guide feed with a near match for NHL Network (for Match guides now): close, but not chosen for you.
+    if (u.pathname === "/extra.xml") {
+      res.setHeader("content-type", "application/xml");
+      return res.end(`<?xml version="1.0"?><tv><channel id="NHL.Network.USA.us"><display-name>NHL Network USA</display-name></channel>` +
+        `<programme start="${xmltvTime(-1)}" stop="${xmltvTime(1)}" channel="NHL.Network.USA.us"><title>NHL Tonight</title></programme></tv>`);
+    }
     if (u.pathname === "/plain.m3u") {
       return res.end(`#EXTM3U\n#EXTINF:-1 group-title="Local",Local News\n${base}/stream/1.ts\n#EXTINF:-1 group-title="Local",Weather\n${base}/stream/2.ts\n`);
     }

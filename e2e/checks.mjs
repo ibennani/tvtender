@@ -589,6 +589,62 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(!/channel="name-\d+"/.test(after), "name guide still sent with the setting off");
     return "on: NHL Network gets name-<id> with 'NHL Network' in xmltv and short EPG; off: gone";
   });
+  await step("Match guides now: candidates for channels without a guide, nothing changes until Apply", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const done = () => (appLog().match(/\[guide\] refresh done/g) ?? []).length;
+    const refresh = async () => {
+      const before = done();
+      await page.goto(`${B}/admin/guides`);
+      await page.locator('button:has-text("Refresh now")').click();
+      await until(async () => done() > before, "guide refresh didn't finish", 120_000);
+    };
+    // A playlist feed with "NHL Network USA": close to NHL Network, but not close enough to be chosen automatically.
+    await page.goto(`${B}/admin/sources/${alice}#guide`);
+    const add = page.locator('form:has(input[name="url"][type="url"])').first();
+    await add.locator('input[name="name"]').fill("Extra guide");
+    await add.locator('input[name="url"]').fill(`${PROV}/extra.xml`);
+    await add.locator('button[type="submit"]').click();
+    await page.waitForURL(/ok=epg/);
+    await refresh();
+    expect(!(await (await admin.request.get(`${B}/xmltv.php?${q}`)).text()).includes("NHL.Network.USA.us"), "matched before Apply");
+
+    await page.goto(`${B}/admin/sources/${alice}/guide`);
+    await page.locator('a:has-text("Match guides now")').click();
+    await page.waitForURL(/\/guide\/bulk$/);
+    const row = page.locator("tr", { hasText: "NHL Network" }).first();
+    expect(/Check/.test(await row.innerText()), "NHL Network should be 'Check', not chosen");
+    const sel = row.locator("select");
+    expect((await sel.inputValue()) === "", "a weak candidate was chosen for the admin");
+    await shot("11e-guide-bulk");
+    expect(/NHL Network USA/.test(await sel.locator("option").nth(1).innerText()), "first candidate isn't NHL Network USA");
+    await sel.selectOption({ index: 1 });
+    await page.locator('button:has-text("Apply chosen guides")').first().click();
+    await page.waitForURL(/ok=bulk&n=1/);
+    expect(/Guide set for 1 channel/.test(await page.locator(".msgbar").first().innerText()), "no applied message");
+    expect(/NHL Network[\s\S]*NHL\.Network\.USA\.us/.test(await page.locator("table.dense").innerText()), "NHL not under Set by you");
+    await refresh();
+    const xml = await (await admin.request.get(`${B}/xmltv.php?${q}`)).text();
+    expect(xml.includes('channel="NHL.Network.USA.us"><title>NHL Tonight</title>'), "applied guide not sent to TVs");
+
+    // Back as it was for the checks that follow: automatic matching for NHL Network, extra feed gone.
+    const nhl = page.locator("tr", { hasText: "NHL Network" }).first();
+    await page.goto(`${B}/admin/sources/${alice}/guide?show=manual`);
+    await nhl.locator("summary").click();
+    await nhl.locator('button:has-text("Back to automatic")').click();
+    await until(async () => {
+      await page.goto(`${B}/admin/sources/${alice}/guide?show=manual`);
+      return !(await page.locator("tr", { hasText: "NHL Network" }).count());
+    }, "NHL still set by you", 20_000);
+    await page.goto(`${B}/admin/sources/${alice}#guide`);
+    const extra = page.locator(".feed-row", { hasText: "Extra guide" });
+    await extra.locator("summary").click();
+    await extra.locator('button:has-text("Delete")').click();
+    await until(async () => {
+      await page.goto(`${B}/admin/sources/${alice}#guide`);
+      return !(await page.locator(".feed-row", { hasText: "Extra guide" }).count());
+    }, "extra feed not deleted", 20_000);
+    return "NHL Network: 'NHL Network USA' offered (not chosen), applied, TVs get NHL Tonight; undone";
+  });
   await step("Sports page: scheduled games with the channels that show them, reruns left out", async () => {
     await page.goto(`${B}/admin/sports?source=${alice}`);
     const t = await text();

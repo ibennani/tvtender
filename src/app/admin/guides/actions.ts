@@ -156,6 +156,43 @@ export async function clearChannelGuide(formData: FormData) {
   revalidatePath(`/admin/sources/${channel.sourceId}/guide`);
 }
 
+/** Match guides now → Apply: every chosen "pick_<channelId>" = "feedId|xmltvId", saved as set by the admin. */
+export async function applyGuideMatches(formData: FormData) {
+  const admin = await requireAdmin();
+  const sourceId = str(formData, "sourceId");
+  const feedIds = new Set((await feedsForSource(sourceId)).map((f) => f.id));
+  const picks = new Map<string, { feedId: string; xmltvId: string }>();
+  for (const [key, value] of formData.entries()) {
+    if (!key.startsWith("pick_") || typeof value !== "string" || !value.includes("|")) continue;
+    const [feedId, xmltvId] = value.split("|", 2);
+    if (feedIds.has(feedId) && xmltvId) picks.set(key.slice(5), { feedId, xmltvId: xmltvId.slice(0, 300) });
+  }
+  // Only this playlist's channels, and only guide ids that are really in those feeds.
+  const channels = await db.channel.findMany({ where: { sourceId, id: { in: [...picks.keys()] } }, select: { id: true } });
+  const known = await db.epgChannel.findMany({
+    where: { OR: [...picks.values()].map((p) => ({ epgSourceId: p.feedId, xmltvId: p.xmltvId })) },
+    select: { epgSourceId: true, xmltvId: true },
+  });
+  const ok = new Set(known.map((k) => `${k.epgSourceId}|${k.xmltvId}`));
+  const updates = channels
+    .map((c) => ({ id: c.id, pick: picks.get(c.id)! }))
+    .filter((u) => ok.has(`${u.pick.feedId}|${u.pick.xmltvId}`));
+  await db.$transaction(
+    updates.map((u) =>
+      db.channel.update({
+        where: { id: u.id },
+        data: { epgOverride: u.pick.xmltvId, epgMatch: u.pick.xmltvId, epgMatchFeedId: u.pick.feedId, epgMatchHow: "manual" },
+      }),
+    ),
+  );
+  if (updates.length) {
+    await requestGuideRefresh(sourceId); // programmes for the new ids are loaded on the next refresh
+    await audit(admin.userId, "channel.guide.bulk", sourceId, { count: updates.length });
+  }
+  revalidatePath(`/admin/sources/${sourceId}/guide`);
+  redirect(`/admin/sources/${sourceId}/guide?show=manual&ok=bulk&n=${updates.length}`);
+}
+
 /** "No guide" on purpose: stops the matcher from guessing for this channel. */
 export async function setNoGuide(formData: FormData) {
   formData.set("value", "none");

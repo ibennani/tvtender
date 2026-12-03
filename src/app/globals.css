@@ -382,6 +382,8 @@ input.sm { min-height: 24px; height: 24px; padding: 1px 6px; font-size: 12px; }
 tr.off td:not(:last-child) { opacity: 0.55; }
 a.button-link { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 4px 12px; border-radius: var(--radius); background: var(--brand); color: #fff; font-weight: 600; font-size: 14px; }
 a.button-link:hover { background: var(--brand-hover); text-decoration: none; }
+a.button-link.secondary { background: transparent; color: var(--text); border: 1px solid var(--stroke); font-weight: 500; }
+a.button-link.secondary:hover { background: var(--panel-2); border-color: #666; }
 .menu-form { border-top: 1px solid var(--border); margin-top: 4px; padding: 8px 6px 4px; }
 .menu-form form { flex-wrap: nowrap; }
 .menu-form input[name="name"] { min-width: 160px !important; }

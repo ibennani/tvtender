@@ -46,7 +46,7 @@ export default async function GuideMatchPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ show?: string; q?: string; group?: string; page?: string; noise?: string }>;
+  searchParams: Promise<{ show?: string; q?: string; group?: string; page?: string; noise?: string; ok?: string; n?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
@@ -159,7 +159,16 @@ export default async function GuideMatchPage({
         {source.guideRequestedAt && (
           <Status tone="info" icon={Clock} label="Update queued" title="Players get the new guide within about 15 minutes" />
         )}
+        <span className="spacer" />
+        <Link href={`/admin/sources/${id}/guide/bulk`} className="button-link secondary">Match guides now…</Link>
       </div>
+      {sp.ok === "bulk" && (
+        <MessageBar tone="success">
+          {Number(sp.n) > 0
+            ? `Guide set for ${Number(sp.n).toLocaleString()} channel${Number(sp.n) === 1 ? "" : "s"}. Players get it after the next guide refresh, within a few minutes.`
+            : "Nothing was chosen, so nothing changed."}
+        </MessageBar>
+      )}
 
       <div className="card">
         <div className="toolbar">
