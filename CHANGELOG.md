@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.7.0 (2026-12-03)
 
 - Guide coverage: Admin → EPG and each playlist show how many visible channels have a guide and where the guides come from (the provider's own guide or other feeds, with the share), plus channels that show their name or event. Admin → EPG adds a total for all playlists. The breakdown appears after the next guide refresh.
 - Playlist page: the guide refresh is a ↻ button on the guide line.
