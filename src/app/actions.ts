@@ -39,7 +39,7 @@ export async function renameSource(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim().slice(0, 80);
   const back = String(formData.get("back") ?? "");
   // Only redirect back to known pages.
-  const target = back === "/account" || back === "/admin/sources" || back === `/admin/sources/${id}` ? back : "/account";
+  const target = back === "/account" || back === "/admin/sources" || back === `/admin/sources/${id}` || back === `/admin/sources/${id}/settings` ? back : "/account";
 
   const source = await db.source.findUnique({ where: { id }, select: { ownerUserId: true, name: true } });
   const allowed = source && (session.user.role === "ADMIN" || source.ownerUserId === session.userId);

@@ -1,6 +1,6 @@
 import { loadGuideSettings } from "@/lib/guide-settings";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { SourceHeader } from "../SourceHeader";
 import { Menu } from "@/components/Menu";
 import { MessageBar } from "@/components/MessageBar";
 import { notFound } from "next/navigation";
@@ -30,7 +30,7 @@ export default async function LogosPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ show?: string; q?: string; page?: string; error?: string }>;
+  searchParams: Promise<{ show?: string; q?: string; page?: string; error?: string; note?: string; err?: string }>;
 }) {
   await requireAdmin();
   await loadGuideSettings(); // the logo library switch in Settings
@@ -89,9 +89,8 @@ export default async function LogosPage({
 
   return (
     <>
-      <Link href={`/admin/sources/${id}#guide`} className="back-link"><ArrowLeft size={14} aria-hidden="true" /> {source.name}</Link>
+      <SourceHeader id={id} tab="logos" messages={{ ok: sp.note, error: sp.err }} />
       <div className="page-head">
-        <h1>Channel logos</h1>
         <span className="meta">
           {channels.length.toLocaleString()} visible channels · <strong>{counts.missing.toLocaleString()}</strong> without a logo
         </span>

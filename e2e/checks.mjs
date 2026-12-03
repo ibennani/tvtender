@@ -207,7 +207,8 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     const id = await addPlaylist({ type: "XTREAM", name: "Broken", urls: PROV, username: "alice", password: "nope" });
     const t = await text();
     expect(/Login rejected|wrong username or password/i.test(t), "no login error shown");
-    // clean up
+    // clean up (Settings tab)
+    await page.goto(`${B}/admin/sources/${id}/settings`);
     await page.locator('input[name="confirm"]').check();
     await Promise.all([page.waitForURL(/ok=deleted/), page.click('button:has-text("Delete playlist")')]);
     return `deleted ${id}`;
@@ -276,18 +277,31 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await shot("03d-categories-new");
 
     // Clean up so later steps see the same playlists as before.
-    await page.goto(`${B}/admin/sources/${carol}`);
+    await page.goto(`${B}/admin/sources/${carol}/settings`);
     await page.locator('input[name="confirm"]').check();
     await Promise.all([page.waitForURL(/ok=deleted/), page.click('button:has-text("Delete playlist")')]);
     return "2 channels skipped, sync skipped them, imported again";
   });
-  await step("Playlist sub-pages render: guide matches, logos", async () => {
-    for (const p of [`/admin/sources/${alice}/guide`, `/admin/sources/${alice}/logos`]) {
-      const r = await page.goto(B + p);
-      expect(r.status() === 200, `${p} -> ${r.status()}`);
-      await shot(p.endsWith("/guide") ? "11-guide-matches" : "12-logos");
+  await step("Playlist tabs: every tab renders with the shared header; Test connection stays on its tab", async () => {
+    const tabs = ["Overview", "Players", "Categories", "Guide", "Logos", "Settings"];
+    for (const [i, p] of ["", "/players", "/categories", "/guide", "/logos", "/settings"].entries()) {
+      const r = await page.goto(`${B}/admin/sources/${alice}${p}`);
+      expect(r.status() === 200, `${p || "/"} -> ${r.status()}`);
+      expect((await page.locator("h1").innerText()) === "Alice provider", `${p}: title`);
+      const active = (await page.locator(".page-tabs a.active").innerText()).trim();
+      expect(active.startsWith(tabs[i]), `${p}: active tab ${active}`);
+      if (p === "/guide") await shot("11-guide-matches");
+      if (p === "/logos") await shot("12-logos");
+      if (p === "") await shot("02b-playlist-tabs");
+      if (p === "/players") await shot("02c-playlist-players");
+      if (p === "/settings") await shot("02d-playlist-settings");
     }
-    return "200, 200";
+    expect(/Categories\s*3\/4/.test(await page.locator(".page-tabs").innerText()), "categories count on the tab");
+    await page.goto(`${B}/admin/sources/${alice}/categories`);
+    await Promise.all([page.waitForURL(/categories\?note=test/), page.click('button:has-text("Test connection")')]);
+    await until(async () => /Connection OK/.test(await text()), "no connection message on the Categories tab");
+    expect(!/Updated/.test(await text()), "categories message shown for the header's note");
+    return "6 tabs";
   });
   await step("Match logos now: iptv-org logos appear (needs internet)", async () => {
     await page.goto(`${B}/admin/sources/${alice}/logos`);
@@ -825,7 +839,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     ]);
     expect(!/came along/.test(await notice()), "copied again on the way back");
     // The delete hint on Alice says the fixes would go with the players.
-    await page.goto(`${B}/admin/sources/${alice}`);
+    await page.goto(`${B}/admin/sources/${alice}/settings`);
     const hint = await page.locator(".danger-zone").innerText();
     expect(/move to Bob provider, keeping their logins, and your EPG fixes and other changes go with them\./.test(hint), hint);
     return "guide fix carried to Bob; hidden category already there; delete hint ok";
@@ -1110,7 +1124,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     const back = await streamsOf(living);
     expect(idOf(back, "CNN") === 100 && idOf(back, "FOX Sports 1") === 104 && unique(back), `back on Alice: ${JSON.stringify(back.map((s) => [s.name, s.stream_id]))}`);
     // Clean up: delete Carol (Spare moves to Mom's other playlist).
-    await page.goto(`${B}/admin/sources/${carol}`);
+    await page.goto(`${B}/admin/sources/${carol}/settings`);
     await page.locator('input[name="confirm"]').check();
     await Promise.all([page.waitForURL(/ok=deleted/), page.click('button:has-text("Delete playlist")')]);
     return `5 of 7 kept (ESPN unclear); Weather moved off 100; Spare unchanged; back on Alice: CNN 100`;

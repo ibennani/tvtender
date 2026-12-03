@@ -144,7 +144,7 @@ export async function updateSource(formData: FormData) {
   if (kind.type === "M3U") {
     const raw = String(formData.get("url") ?? "").trim();
     const url = raw ? parsePlaylistUrl(raw) : null;
-    if (raw && !url) redirect(`/admin/sources/${id}?error=playlisturl`);
+    if (raw && !url) redirect(`/admin/sources/${id}/settings?error=playlisturl`);
     const max = Number(formData.get("maxConnections"));
     await db.source.update({
       where: { id },
@@ -157,13 +157,13 @@ export async function updateSource(formData: FormData) {
       },
     });
     await audit(admin.userId, "source.update", id, { type: "M3U", urlChanged: !!url });
-    redirect(`/admin/sources/${id}?ok=saved`);
+    redirect(`/admin/sources/${id}/settings?ok=saved`);
   }
   const username = String(formData.get("username") ?? "").trim();
   const password = String(formData.get("password") ?? "");
   const enabled = formData.get("enabled") === "on";
   const parsed = parseUrlList(String(formData.get("urls") ?? ""));
-  if (parsed.urls.length === 0) redirect(`/admin/sources/${id}?error=urls`);
+  if (parsed.urls.length === 0) redirect(`/admin/sources/${id}/settings?error=urls`);
 
   const existing = await db.source.findUniqueOrThrow({ where: { id }, include: { urls: true } });
   const keep = new Map(existing.urls.map((u) => [u.url, u]));
@@ -187,14 +187,25 @@ export async function updateSource(formData: FormData) {
     ),
   ]);
   await audit(admin.userId, "source.update", id, { urls: parsed.urls.length, passwordChanged: !!password, enabled });
-  redirect(`/admin/sources/${id}?ok=saved`);
+  redirect(`/admin/sources/${id}/settings?ok=saved`);
+}
+
+/**
+ * Back to the playlist tab the button was on. Categories, Guide and Logos use ok/error for their own
+ * messages, so the shared header reads note/err there.
+ */
+function tabRedirect(id: string, tab: string, ok: string | null, error: string | null): never {
+  const own = ["categories", "guide", "logos"].includes(tab);
+  const path = ["players", "settings", "categories", "guide", "logos"].includes(tab) ? `/${tab}` : "";
+  const q = error ? `${own ? "err" : "error"}=${error}` : `${own ? "note" : "ok"}=${ok}`;
+  redirect(`/admin/sources/${id}${path}?${q}`);
 }
 
 export async function testSourceAction(formData: FormData) {
   await requireAdmin();
   const id = String(formData.get("id") ?? "");
   const test = await testSource(id);
-  redirect(`/admin/sources/${id}?${test.ok ? "ok=test" : "error=test"}`);
+  tabRedirect(id, String(formData.get("tab") ?? ""), "test", test.ok ? null : "test");
 }
 
 export async function syncSourceAction(formData: FormData) {
@@ -205,13 +216,13 @@ export async function syncSourceAction(formData: FormData) {
   // Give the sync a moment to create its log row so the page shows it as running.
   await new Promise((r) => setTimeout(r, 400));
   revalidatePath(`/admin/sources/${id}`);
-  redirect(`/admin/sources/${id}?ok=sync`);
+  tabRedirect(id, String(formData.get("tab") ?? ""), "sync", null);
 }
 
 export async function deleteSource(formData: FormData) {
   const admin = await requireAdmin();
   const id = String(formData.get("id") ?? "");
-  if (formData.get("confirm") !== "on") redirect(`/admin/sources/${id}?error=confirm`);
+  if (formData.get("confirm") !== "on") redirect(`/admin/sources/${id}/settings?error=confirm`);
   const source = await db.source.findUnique({ where: { id }, select: { ownerUserId: true } });
   if (!source) redirect("/admin/sources");
   // TV logins outlive the source: they move to the owner's newest other source, so a TV set up

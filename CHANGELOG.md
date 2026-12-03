@@ -2,6 +2,10 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- A playlist's page is split into tabs: Overview, Players, Categories, Guide, Logos and Settings, with counts on the tabs (players, visible categories, guide coverage). The name, status, Sync and Test buttons sit above the tabs on every one, and syncing or testing keeps you on the tab you're on. Overview keeps the numbers, connection, guide feeds and a short list of the playlist's players; editing and deleting moved to Settings.
+
 ## 0.8.0 (2026-12-04)
 
 - Categories can be left out entirely: "Don't import" removes a category's channels and skips them at every sync, so hidden channels no longer fill the database. A playlist's Categories page offers "Don't import hidden categories" in one click (it asks first and says how many own-list entries and favourites use those channels), "Don't import matching" next to the keyword search, and per category. Showing such a category imports it again with a sync started right away. New categories can now start visible, hidden or not imported.

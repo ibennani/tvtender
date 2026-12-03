@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
+import { SourceHeader } from "../SourceHeader";
 import { Status } from "@/components/Status";
 import { MessageBar } from "@/components/MessageBar";
 import { notFound } from "next/navigation";
@@ -23,11 +24,11 @@ export default async function CategoriesPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ q?: string; ok?: string; group?: string; did?: string }>;
+  searchParams: Promise<{ q?: string; ok?: string; group?: string; did?: string; note?: string; err?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
-  const { q = "", ok, group, did } = await searchParams;
+  const { q = "", ok, group, did, note, err } = await searchParams;
   const source = await db.source.findUnique({ where: { id }, select: { id: true, name: true, hideNewCategories: true, skipNewCategories: true } });
   if (!source) notFound();
 
@@ -60,11 +61,14 @@ export default async function CategoriesPage({
 
   return (
     <>
-      <Link href={group ? `/admin/sources/${id}/categories` : `/admin/sources/${id}`} className="back-link">
-        <ArrowLeft size={14} aria-hidden="true" /> {group ? "All groups" : source.name}
-      </Link>
+      <SourceHeader id={id} tab="categories" messages={{ ok: note, error: err }} />
+      {group && (
+        <Link href={`/admin/sources/${id}/categories`} className="back-link">
+          <ArrowLeft size={14} aria-hidden="true" /> All groups
+        </Link>
+      )}
       <div className="page-head">
-        <h1>{group ? `Categories · ${group}` : "Categories"}</h1>
+        {group && <h2 style={{ margin: 0 }}>{group}</h2>}
         <span className="meta">
           Players see <strong>{visible.length}</strong> of {all.length} categories · <strong>{visibleChannels.toLocaleString()}</strong> channels
         </span>

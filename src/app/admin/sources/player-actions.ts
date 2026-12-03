@@ -55,7 +55,7 @@ export async function createPlayerLogin(formData: FormData) {
     revalidatePath("/admin");
   }
   if (str(formData, "back") === "users") redirect(`/admin/users?ok=${claimed ? "tvClaimed" : "tv"}&tv=${login.id}#user-${owner.id}`);
-  redirect(`/admin/sources/${sourceId}?ok=login#player-logins`);
+  redirect(`/admin/sources/${sourceId}/players?ok=login`);
 }
 
 export async function revokePlayerLogin(formData: FormData) {
@@ -88,7 +88,7 @@ export async function movePlayerLogin(formData: FormData) {
   const login = await db.playerLogin.findUniqueOrThrow({ where: { id }, select: { id: true, userId: true, sourceId: true, name: true } });
   const target = await db.source.findUnique({ where: { id: to }, select: { id: true, ownerUserId: true } });
   const fail = (): never =>
-    redirect(back === "users" ? `/admin/users?error=move#user-${login.userId}` : `/admin/sources/${login.sourceId}?error=move#player-logins`);
+    redirect(back === "users" ? `/admin/users?error=move#user-${login.userId}` : `/admin/sources/${login.sourceId}/players?error=move`);
   // Logins belong to their person, so they point only at that person's playlists. An unassigned
   // playlist is claimed for the person on the way: picking it for their TV gives it to them.
   if (!target || (target.ownerUserId !== null && target.ownerUserId !== login.userId)) return fail();
@@ -127,7 +127,7 @@ export async function movePlayerLogin(formData: FormData) {
   revalidatePath("/admin");
   const ok = `${claimed ? "movedClaimed" : "moved"}${fixes ? `&fixes=${fixes}` : ""}${ids ? `&ids=${ids}` : ""}`;
   if (back === "users") redirect(`/admin/users?ok=${ok}#user-${login.userId}`);
-  redirect(`/admin/sources/${back === "from" ? login.sourceId : target.id}?ok=${ok}#player-logins`);
+  redirect(`/admin/sources/${back === "from" ? login.sourceId : target.id}/players?ok=${ok}`);
 }
 
 // ---------- Categories ----------

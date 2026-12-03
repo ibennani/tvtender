@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowLeft, Clock, Eye } from "lucide-react";
+import { Clock, Eye } from "lucide-react";
+import { SourceHeader } from "../SourceHeader";
 import { notFound } from "next/navigation";
 import { clearChannelGuide, setChannelGuide, setNoGuide } from "@/app/admin/guides/actions";
 import { Menu } from "@/components/Menu";
@@ -46,7 +47,7 @@ export default async function GuideMatchPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ show?: string; q?: string; group?: string; page?: string; noise?: string; ok?: string; n?: string }>;
+  searchParams: Promise<{ show?: string; q?: string; group?: string; page?: string; noise?: string; ok?: string; n?: string; note?: string; err?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
@@ -149,9 +150,8 @@ export default async function GuideMatchPage({
 
   return (
     <>
-      <Link href={`/admin/sources/${id}#guide`} className="back-link"><ArrowLeft size={14} aria-hidden="true" /> {source.name}</Link>
+      <SourceHeader id={id} tab="guide" messages={{ ok: sp.note, error: sp.err }} />
       <div className="page-head">
-        <h1>Guide matches</h1>
         <span className="meta">
           <strong>{counts.matched.toLocaleString()}</strong> of {counts.total.toLocaleString()} visible channels have a guide ({pct}%)
           {!withNoise && " · not counting PPV, 24/7 and events"}

@@ -1,66 +1,23 @@
 import Link from "next/link";
-import { countFixes } from "@/lib/carry-fixes";
-import { carriedNote } from "@/lib/carry-fixes";
-import { tvIdsNote } from "@/lib/tv-ids";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { decryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { describePlaylistUrl } from "@/lib/m3u";
-import { isSyncRunning } from "@/lib/sync";
 import { visibleChannelWhere } from "@/lib/player";
 import { WATCHED_DAYS, watchedWithoutGuide } from "@/lib/epg/watched";
-import { ArrowLeft, RefreshCw, StickyNote } from "lucide-react";
-import { Menu } from "@/components/Menu";
-import { MessageBar } from "@/components/MessageBar";
-import { PlayerLoginDetails } from "@/components/PlayerLoginDetails";
-import { RowDisclosure } from "@/components/RowDisclosure";
-import { SourceStatus, Status } from "@/components/Status";
+import { RefreshCw, StickyNote } from "lucide-react";
+import { Status } from "@/components/Status";
 import { appName } from "@/lib/activity";
-import { alertSettings } from "@/lib/alerts";
-import { serviceStatus, timeAgo } from "@/lib/status";
-import { assignSource, deleteSource, syncSourceAction, testSourceAction, updateSource } from "../actions";
-import { AutoRefresh } from "../AutoRefresh";
+import { timeAgo } from "@/lib/status";
+import { assignSource } from "../actions";
+import { SourceHeader } from "./SourceHeader";
 import { FeedTable } from "@/components/FeedTable";
 import { GuideCoverage, type GuideStats } from "@/components/GuideCoverage";
-import { RenameSourceForm } from "@/components/RenameSourceForm";
 import { addFeed, refreshGuideNow } from "@/app/admin/guides/actions";
-import { createPlayerLogin, deletePlayerLogin, movePlayerLogin, revokePlayerLogin } from "../player-actions";
 import { userLabel } from "@/lib/users";
 import { SubmitButton } from "@/components/SubmitButton";
 import { streamsInUse } from "@/lib/streams";
-
-const ERRORS: Record<string, string> = {
-  test: "Connection test failed. See the error below.",
-  urls: "Enter at least one server URL.",
-  confirm: "Tick the confirmation box to delete.",
-  epgurl: "Enter a valid http(s) XMLTV URL.",
-  epgbuiltin: "The provider's own guide can't be deleted. Disable it instead.",
-  playlisturl: "Enter the playlist's full http(s) URL.",
-  name: "Enter a name.",
-  rename: "You can't rename that playlist.",
-  move: "That playlist belongs to someone else now. Pick another one.",
-  unassigned: "Give this playlist to someone first: players belong to a person.",
-  hasPlayers: "Players use this playlist, so it can't change owner. Move them to another of the owner's playlists, or revoke them, first.",
-  owner: "That person doesn't exist any more.",
-};
-const NOTICES: Record<string, string> = {
-  renamed: "Playlist renamed.",
-  created: "Playlist added and login verified. The first channel sync is running.",
-  createdXtream:
-    "That playlist link is an Xtream Codes login, so it was added as Xtream Codes (adds the provider's guide and catch-up). The first channel sync is running.",
-  saved: "Changes saved.",
-  test: "Connection OK.",
-  sync: "Sync started.",
-  login: "Player added. Enter these details in TiviMate or IPTV Smarters.",
-  assigned: "Owner saved. You can add players for them now.",
-  unassigned: "The playlist is back in the unassigned pool.",
-  moved: "Player moved. Its username and password are unchanged; the app picks up the new channel list when it next reloads it, and channel numbers may change.",
-  movedClaimed: "Playlist given to them and the player moved to it. Its username and password are unchanged; the app picks up the new channel list when it next reloads it, and channel numbers may change.",
-  epg: "Guide feed added. Click the refresh button (↻) next to the guide count to load it.",
-  epgedit: "Feed saved. A new time shift is applied at the next guide refresh (within a few minutes).",
-  guide: "Guide refresh started. It takes a few minutes; see progress under EPG."
-};
 
 function maskUser(u: string) {
   return u.length <= 4 ? "••••" : `${u.slice(0, 4)}${"•".repeat(Math.min(8, u.length - 4))}`;
@@ -90,23 +47,10 @@ export default async function SourceDetail({
   });
   if (!source) notFound();
 
-  // The owner's other sources, and their TV logins, so a login can move here without changing.
+  // People, for the owner picker.
   const people = await db.user.findMany({ orderBy: [{ name: "asc" }, { email: "asc" }], select: { id: true, name: true, email: true } });
   const activePlayers = source.playerLogins.filter((l) => !l.revokedAt).length;
-  const ownFixes = source.playerLogins.length > 0 ? await countFixes(id) : { epg: 0, other: 0 };
-  const otherSources = !source.ownerUserId ? [] : await db.source.findMany({
-    where: { ownerUserId: source.ownerUserId, id: { not: id } },
-    orderBy: [{ enabled: "desc" }, { createdAt: "desc" }], // same order deleteSource picks from
-    select: { id: true, name: true, playerLogins: { where: { revokedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true, name: true, username: true } } },
-  });
-  const pool = !source.ownerUserId ? [] : await db.source.findMany({
-    where: { ownerUserId: null },
-    orderBy: { createdAt: "asc" },
-    select: { id: true, name: true },
-  });
-  const otherLogins = otherSources.flatMap((o) => o.playerLogins.map((l) => ({ ...l, sourceName: o.name })));
 
-  const running = isSyncRunning(id) || source.syncLogs[0]?.status === "RUNNING";
   const [visibleCategories, visibleChannels] = await Promise.all([
     db.category.count({ where: { sourceId: id, hidden: false } }),
     db.channel.count({
@@ -125,10 +69,6 @@ export default async function SourceDetail({
   }
   const guideStats = (guideLog?.stats ?? {}) as GuideStats;
   const watchedNoGuide = await watchedWithoutGuide(id, visibleChannelWhere(id));
-  const st = serviceStatus(source, null);
-  const { expiryDays } = await alertSettings();
-  // After "Add player", open the new player's login so it can be typed into the TV.
-  const newest = ok === "login" ? [...source.playerLogins].reverse().find((l) => !l.revokedAt)?.id : undefined;
 
   const lastLog = source.syncLogs[0];
   const syncTone = (s: string) => (s === "ERROR" ? "error" : s === "RUNNING" ? "info" : "success");
@@ -136,30 +76,11 @@ export default async function SourceDetail({
 
   return (
     <>
-      {running && <AutoRefresh seconds={3} />}
-      <Link href="/admin/sources" className="back-link"><ArrowLeft size={14} aria-hidden="true" /> Playlists</Link>
-      <div className="page-head">
-        <h1>{source.name}</h1>
-        <SourceStatus st={st} expiresAt={source.expiresAt} enabled={source.enabled} warnDays={expiryDays} />
-        <span className="spacer" />
-        <form action={syncSourceAction}>
-          <input type="hidden" name="id" value={id} />
-          <SubmitButton disabled={running} pendingText="Starting sync…">{running ? "Syncing…" : "Sync channels now"}</SubmitButton>
-        </form>
-        <form action={testSourceAction}>
-          <input type="hidden" name="id" value={id} />
-          <SubmitButton className="secondary" pendingText="Testing…">Test connection</SubmitButton>
-        </form>
-      </div>
-      {error && ERRORS[error] && <MessageBar tone="error">{ERRORS[error]}</MessageBar>}
-      {ok && NOTICES[ok] && <MessageBar tone="success">{NOTICES[ok]}{carriedNote(fixes) && ` ${carriedNote(fixes)}`}{tvIdsNote(ids) && ` ${tvIdsNote(ids)}`}</MessageBar>}
-      {source.lastError && (
-        <MessageBar tone="error" title="Last error" dismissible={false}><span style={{ wordBreak: "break-word" }}>{source.lastError}</span></MessageBar>
-      )}
+      <SourceHeader id={id} tab="overview" messages={{ error, ok, fixes, ids }} />
       {source.notes && (
         <div className="card" style={{ marginBottom: "12px", whiteSpace: "pre-wrap" }}>
           <span className="muted"><StickyNote size={14} aria-hidden="true" style={{ verticalAlign: "-2px" }} /> Notes </span>
-          <a href="#edit" style={{ fontSize: "13px" }}>edit</a>
+          <Link href={`/admin/sources/${id}/settings`} style={{ fontSize: "13px" }}>edit</Link>
           <div style={{ marginTop: "4px" }}>{source.notes}</div>
         </div>
       )}
@@ -278,129 +199,28 @@ export default async function SourceDetail({
         )}
       </div>
 
-      <h2 id="player-logins">Players</h2>
+      <h2>Players</h2>
       <div className="card">
-        <p className="muted" style={{ marginTop: 0, fontSize: "13px" }}>
-          In TiviMate / IPTV Smarters choose <strong>Xtream Codes</strong>. Players get only the visible channels; streams play
-          straight from the provider.
-          {source.owner && (
-            <>
-              {" "}They belong to {userLabel(source.owner)}
-              {source.owner.passwordHash ? " (also on their Account page)" : ""}; the provider allows {source.maxConnections ?? "?"} stream(s) at once.
-            </>
-          )}
-        </p>
-        {source.playerLogins.length === 0 && <p className="empty">No players yet.</p>}
-        <div>
-          {source.playerLogins.map((l) => (
-            <RowDisclosure
-              key={l.id}
-              className={`player-row${l.revokedAt ? " revoked" : ""}`}
-              toggleLabel={`Login and details for ${l.name}`}
-              defaultOpen={l.id === newest}
-              head={
-                <>
-                  <strong className="row-name">{l.name}</strong>
-                  {l.revokedAt ? (
-                    <Status tone="error" label="Revoked" />
-                  ) : (
-                    <span className="muted" style={{ fontSize: "13px" }}>
-                      {l.username} · {l.lastUsedAt ? `last used ${timeAgo(l.lastUsedAt)}` : "not used yet"}
-                      {l.lastUserAgent ? ` · ${appName(l.lastUserAgent) ?? l.lastUserAgent.slice(0, 40)}` : ""}
-                    </span>
-                  )}
-                  <span className="spacer" />
-                </>
-              }
-              actions={
-                <Menu label={`More actions for ${l.name}`}>
-                  {l.revokedAt ? (
-                    <form action={deletePlayerLogin}>
-                      <input type="hidden" name="id" value={l.id} />
-                      <button type="submit" className="menu-item">Delete</button>
-                    </form>
-                  ) : (
-                    <form action={revokePlayerLogin}>
-                      <input type="hidden" name="id" value={l.id} />
-                      <button type="submit" className="menu-item danger">Revoke (stops working now)</button>
-                    </form>
-                  )}
-                </Menu>
-              }
-            >
-              {l.revokedAt ? (
-                <p className="muted" style={{ margin: 0 }}>Revoked {l.revokedAt.toLocaleString()}: this login no longer works.</p>
-              ) : (
-                <div style={{ display: "grid", gap: "8px" }}>
-                  <PlayerLoginDetails login={l} />
-                  {otherSources.length + pool.length > 0 && (
-                    <form action={movePlayerLogin} className="inline">
-                      <input type="hidden" name="id" value={l.id} />
-                      <input type="hidden" name="back" value="from" />
-                      <label>
-                        Switch this player to another playlist (same username and password)
-                        <select name="sourceId" defaultValue={(otherSources[0] ?? pool[0]).id}>
-                          {pool.length === 0 ? (
-                            otherSources.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)
-                          ) : (
-                            <>
-                              {otherSources.length > 0 && (
-                                <optgroup label={`${source.owner ? userLabel(source.owner) : ""}'s playlists`}>
-                                  {otherSources.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                                </optgroup>
-                              )}
-                              <optgroup label="Unassigned (gives it to them)">
-                                {pool.map((o) => <option key={o.id} value={o.id}>{o.name} (unassigned)</option>)}
-                              </optgroup>
-                            </>
-                          )}
-                        </select>
-                      </label>
-                      <button type="submit" className="secondary">Switch</button>
-                    </form>
-                  )}
-                </div>
-              )}
-            </RowDisclosure>
-          ))}
-        </div>
-        {otherLogins.length > 0 && (
-          <div style={{ marginTop: "12px" }}>
-            <p style={{ margin: "0 0 4px", fontSize: "13px" }}>
-              <strong>{source.owner && userLabel(source.owner)}&apos;s players on other playlists.</strong>{" "}
-              <span className="muted">Moving one here keeps its username and password.</span>
-            </p>
-            <table>
-              <tbody>
-                {otherLogins.map((l) => (
-                  <tr key={l.id}>
-                    <td>{l.name}</td>
-                    <td className="muted">{l.username}</td>
-                    <td className="muted">on {l.sourceName}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <form action={movePlayerLogin}>
-                        <input type="hidden" name="id" value={l.id} />
-                        <input type="hidden" name="sourceId" value={id} />
-                        <button type="submit" className="secondary">Move here</button>
-                      </form>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {!source.owner ? (
-          <p style={{ marginBottom: 0 }}>
-            This playlist is <strong>unassigned</strong>. <a href="#owner">Give it to someone</a>, or pick it when adding a
-            player on People.
+        {source.playerLogins.filter((l) => !l.revokedAt).length === 0 ? (
+          <p className="empty" style={{ margin: 0 }}>
+            No players yet.{" "}
+            {source.owner ? <Link href={`/admin/sources/${id}/players`}>Add one</Link> : <>This playlist is <strong>unassigned</strong>: give it to someone first (Owner, above).</>}
           </p>
         ) : (
-          <form action={createPlayerLogin} className="inline" style={{ marginTop: "8px" }}>
-            <input type="hidden" name="sourceId" value={id} />
-            <input name="name" placeholder="e.g. Living room TiviMate" maxLength={60} aria-label="Player name" />
-            <SubmitButton className="secondary" pendingText="Adding…">+ Add player</SubmitButton>
-          </form>
+          source.playerLogins
+            .filter((l) => !l.revokedAt)
+            .map((l) => (
+              <div key={l.id} className="list-row">
+                <strong className="row-name">{l.name}</strong>
+                <span className="muted" style={{ fontSize: "13px" }}>
+                  {l.lastPlayAt && l.lastChannel ? `${l.lastChannel} · ${timeAgo(l.lastPlayAt)}` : l.lastUsedAt ? `last used ${timeAgo(l.lastUsedAt)}` : "not used yet"}
+                  {l.lastUserAgent ? ` · ${appName(l.lastUserAgent) ?? l.lastUserAgent.slice(0, 40)}` : ""}
+                </span>
+              </div>
+            ))
+        )}
+        {source.playerLogins.some((l) => !l.revokedAt) && (
+          <p style={{ margin: "8px 0 0" }}><Link href={`/admin/sources/${id}/players`}>Logins, switching and more →</Link></p>
         )}
       </div>
 
@@ -421,10 +241,6 @@ export default async function SourceDetail({
               <Status tone="warning" label={`${watchedNoGuide} watched without a guide`} />
             </Link>
           )}
-          <Link href={`/admin/sources/${id}/guide`}>Review matches →</Link>
-          <Link href={`/admin/sources/${id}/logos`} title="Channels without a logo get one from free logo libraries at each guide refresh">
-            Channel logos →
-          </Link>
           <span className="spacer" />
           <form action={refreshGuideNow}>
             <input type="hidden" name="back" value={`/admin/sources/${id}?ok=guide#guide`} />
@@ -446,73 +262,6 @@ export default async function SourceDetail({
         </p>
       </div>
 
-      <h2 id="edit">Edit</h2>
-      <div className="card">
-        <RenameSourceForm id={id} name={source.name} back={`/admin/sources/${id}`} />
-        <form action={updateSource} className="edit-grid">
-          <input type="hidden" name="id" value={id} />
-          {isM3u ? (
-            <>
-              <label className="wide">
-                New playlist URL (leave blank to keep the current one)
-                <input name="url" type="url" placeholder={playlistShown ?? ""} />
-              </label>
-              <label>
-                Max simultaneous streams (shown to players)
-                <input name="maxConnections" type="number" min={1} max={99} defaultValue={source.maxConnections ?? ""} style={{ width: 120 }} />
-              </label>
-            </>
-          ) : (
-            <>
-              <label className="tall">
-                Server URLs (one per line, best first)
-                <textarea name="urls" rows={4} defaultValue={source.urls.map((u) => u.url).join("\n")} required />
-              </label>
-              <label>
-                Username
-                <input name="username" defaultValue={source.username} autoComplete="off" />
-              </label>
-              <label>
-                New password (blank keeps the current one)
-                <input name="password" type="password" autoComplete="new-password" />
-              </label>
-            </>
-          )}
-          <label className="wide">
-            Notes (only admins see them)
-            <textarea name="notes" rows={2} maxLength={2000} defaultValue={source.notes ?? ""} style={{ fontFamily: "inherit", fontSize: "inherit" }} />
-          </label>
-          <div className="wide row-form" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <input type="checkbox" className="switch" role="switch" name="enabled" defaultChecked={source.enabled} /> Enabled (included in scheduled syncs)
-            </label>
-            <SubmitButton pendingText="Saving…">Save</SubmitButton>
-          </div>
-        </form>
-
-        <form action={deleteSource} className="inline danger-zone">
-          <input type="hidden" name="id" value={id} />
-          <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-            <input type="checkbox" name="confirm" required /> Delete this playlist and all its channels and guide data
-          </label>
-          <button type="submit" className="danger">Delete playlist</button>
-          {source.playerLogins.length > 0 &&
-            (otherSources.length > 0 ? (
-              <span className="muted" style={{ fontSize: "12px" }}>
-                Its players move to {otherSources[0].name}, keeping their logins
-                {ownFixes.epg || ownFixes.other ? `, and your ${ownFixes.epg ? (ownFixes.other ? "EPG fixes and other changes" : "EPG fixes") : "channel changes"} go with them` : ""}.
-              </span>
-            ) : (
-              <span className="warn-text" style={{ fontSize: "12px" }}>
-                Its players are deleted too
-                {ownFixes.epg || ownFixes.other
-                  ? `, and your ${[ownFixes.epg ? `${ownFixes.epg} EPG fix${ownFixes.epg === 1 ? "" : "es"}` : "", ownFixes.other ? `${ownFixes.other} other change${ownFixes.other === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} ${ownFixes.epg + ownFixes.other === 1 ? "is" : "are"} lost`
-                  : ""}
-                . Add the new playlist first, then delete this one.
-              </span>
-            ))}
-        </form>
-      </div>
     </>
   );
 }

@@ -637,3 +637,11 @@ input.mono { font-family: ui-monospace, Consolas, monospace; letter-spacing: 0.0
 .inline-form { display: inline-flex; align-items: center; gap: 6px; }
 .row-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; white-space: nowrap; }
 .row-actions form { margin: 0; }
+
+/* Playlist pages: one row of tabs under the playlist's name */
+.page-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: -4px 0 16px; overflow-x: auto; scrollbar-width: none; }
+.page-tabs a { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px 10px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.page-tabs a:hover { color: var(--text); text-decoration: none; }
+.page-tabs a.active { color: var(--text); }
+.page-tabs a.active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
+.page-tabs .n { color: var(--muted); font-weight: 400; font-size: 12px; }

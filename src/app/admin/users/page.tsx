@@ -421,7 +421,7 @@ export default async function PeoplePage({
                             {l.idleAlerts ? "Idle alerts: on (turn off for a spare player)" : "Idle alerts: off (turn on)"}
                           </button>
                         </form>
-                        <Link href={`/admin/sources/${l.sourceId}#player-logins`} className="menu-item">Open its playlist</Link>
+                        <Link href={`/admin/sources/${l.sourceId}/players`} className="menu-item">Open its playlist</Link>
                         <form action={revokePlayerLogin}>
                           <input type="hidden" name="id" value={l.id} />
                           <button type="submit" className="menu-item danger">Revoke (stops working now)</button>

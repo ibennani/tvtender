@@ -173,12 +173,12 @@ export default async function HelpPage() {
         <Task title="The guide (EPG) is missing for some channels">
           <p>
             On <Link href="/admin/guides">EPG</Link>, add a free feed for their country, click <em>Refresh now</em>, then
-            open the playlist&apos;s <em>Review matches</em> to see which channels still have no guide and set them by hand.
+            open the playlist&apos;s <em>Guide</em> tab to see which channels still have no guide and set them by hand.
           </p>
         </Task>
         <Task title="A channel has no logo or the wrong one">
           <p>
-            On the playlist&apos;s page, open <em>Channel logos</em>. Click another logo to use it, or paste an image link
+            On the playlist&apos;s page, open the <em>Logos</em> tab. Click another logo to use it, or paste an image link
             and click <em>Set</em>. Logos are only linked, never stored on this server.
           </p>
         </Task>

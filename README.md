@@ -62,9 +62,9 @@ folder, copy `.env.example` to `.env`, fill in the two secrets, `chmod 600 .env`
    - An M3U link of the form `get.php?username=…&password=…` is added as Xtream Codes when that login works,
      which also gives catch-up and the provider's guide.
    - Some providers block M3U downloads (an error such as HTTP 884): add those as Xtream Codes.
-3. On the playlist's page, **Choose categories** and hide everything they don't watch.
+3. On the playlist's **Categories** tab, choose categories and hide everything they don't watch.
 4. **Admin → EPG**: add free guide feeds from the presets if the provider's guide is incomplete. After the
-   refresh, the playlist page's **Review matches** lists channels still without a guide.
+   refresh, the playlist's **Guide** tab lists channels still without a guide.
 5. Back in the person's card, **+ Add a player** for each TV. In the TV app choose **Xtream Codes**
    (Smarters: "Login with Xtream Codes API") and enter the server address, username and password shown.
 
