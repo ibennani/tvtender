@@ -235,7 +235,7 @@ TV Tender is written by one person, with [Claude Code](https://claude.com/claude
 (commits it helped with say so). I decide the design, review every change, and run it every day for my own
 family's TVs. Nothing is released until the checks below pass.
 
-- **End-to-end browser test** ([e2e/](e2e/README.md)): 49 steps in a real Chrome against the production build,
+- **End-to-end browser test** ([e2e/](e2e/README.md)): 50 steps in a real Chrome against the production build,
   a throwaway Postgres and a fake Xtream provider. It covers first-run setup, sign-in, playlists of every kind,
   categories, the guide, people and players, the TV-app endpoints (`player_api.php`, `get.php`, `xmltv.php`,
   `/live/` redirects), alerts, moving a TV to another provider, a signed-in family member who must not reach the

@@ -13,16 +13,20 @@ export function SubmitButton({
   className,
   disabled,
   title,
+  confirm,
 }: {
   children: React.ReactNode;
   pendingText?: string;
   className?: string;
   disabled?: boolean;
   title?: string;
+  /** Asks first; the form isn't sent unless the admin agrees. */
+  confirm?: string;
 }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" className={className} disabled={disabled || pending} aria-busy={pending} title={title}>
+    <button type="submit" className={className} disabled={disabled || pending} aria-busy={pending} title={title}
+      onClick={confirm ? (e) => { if (!window.confirm(confirm)) e.preventDefault(); } : undefined}>
       {pending ? (
         <>
           <LoaderCircle size={14} className="spin" aria-hidden="true" /> {pendingText}

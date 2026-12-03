@@ -25,6 +25,8 @@ const CHECK_AFTER_MS = 60 * 60_000; // light account check for Xtream sources be
 
 // One sync per source at a time inside this process. The app runs as a single container.
 const running = new Set<string>();
+/** Sources to sync again as soon as their running sync finishes. */
+const again = new Set<string>();
 
 export function isSyncRunning(sourceId: string) {
   return running.has(sourceId);
@@ -101,22 +103,48 @@ export async function testSource(sourceId: string) {
 
 // ---------- Shared writes ----------
 
-/** Upserts categories by provider id. "hidden" is only set on insert, so admin choices stick. */
+/**
+ * Upserts categories by provider id. "hidden" and "skipped" are only set on insert, so admin choices
+ * stick. Returns the row id per provider id and the ids of categories that are not imported.
+ */
 async function upsertCategories(sourceId: string, cats: { ext: string; name: string; order: number }[]) {
   if (cats.length) {
-    const { hideNewCategories } = await db.source.findUniqueOrThrow({
+    const { hideNewCategories, skipNewCategories } = await db.source.findUniqueOrThrow({
       where: { id: sourceId },
-      select: { hideNewCategories: true },
+      select: { hideNewCategories: true, skipNewCategories: true },
     });
     await db.$executeRaw`
-      INSERT INTO "Category" ("id", "sourceId", "extId", "name", "sortOrder", "hidden", "lastSeenAt")
-      SELECT gen_random_uuid()::text, ${sourceId}::text, e, n, o, ${hideNewCategories}::boolean, now()
+      INSERT INTO "Category" ("id", "sourceId", "extId", "name", "sortOrder", "hidden", "skipped", "lastSeenAt")
+      SELECT gen_random_uuid()::text, ${sourceId}::text, e, n, o, ${hideNewCategories || skipNewCategories}::boolean,
+             ${skipNewCategories}::boolean, now()
       FROM unnest(${cats.map((c) => c.ext)}::text[], ${cats.map((c) => c.name)}::text[], ${cats.map((c) => c.order)}::int[]) AS t(e, n, o)
       ON CONFLICT ("sourceId", "extId") DO UPDATE
         SET "name" = EXCLUDED."name", "sortOrder" = EXCLUDED."sortOrder", "lastSeenAt" = now()`;
   }
-  const rows = await db.category.findMany({ where: { sourceId }, select: { id: true, extId: true } });
-  return new Map(rows.map((c) => [c.extId, c.id]));
+  const rows = await db.category.findMany({ where: { sourceId }, select: { id: true, extId: true, skipped: true } });
+  const skipped = new Set(rows.filter((c) => c.skipped).map((c) => c.id));
+  // Channels of categories that are not imported: gone before the download, so they never look like
+  // channels the provider dropped or re-numbered.
+  if (skipped.size) await db.channel.deleteMany({ where: { sourceId, categoryId: { in: [...skipped] } } });
+  return { catIdByExt: new Map(rows.map((c) => [c.extId, c.id])), skipped };
+}
+
+/** Counts the provider's channels per category during a sync, stored or not. */
+function categoryCounter() {
+  const counts = new Map<string, number>();
+  return {
+    add(categoryId: string | null) {
+      if (categoryId) counts.set(categoryId, (counts.get(categoryId) ?? 0) + 1);
+    },
+    async save(sourceId: string) {
+      await db.$executeRaw`
+        UPDATE "Category" c SET "providerChannels" = COALESCE(t.n, 0)
+        FROM (SELECT k.id, x.n FROM "Category" k
+              LEFT JOIN unnest(${[...counts.keys()]}::text[], ${[...counts.values()]}::int[]) AS x(id, n) ON x.id = k.id
+              WHERE k."sourceId" = ${sourceId}) t
+        WHERE c.id = t.id`;
+    },
+  };
 }
 
 type ChannelRow = {
@@ -178,7 +206,7 @@ async function upsertChannels(sourceId: string, rows: ChannelRow[], ids: IdState
       "streamUrlEnc" = EXCLUDED."streamUrlEnc", "lastSeenAt" = now()`;
 }
 
-type SyncResult = { channels: number; categories: number; note?: string; created: Set<number> };
+type SyncResult = { channels: number; categories: number; skipped: number; note?: string; created: Set<number> };
 
 const norm = (s: string | null | undefined) =>
   (s ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -294,7 +322,9 @@ async function syncXtream(sourceId: string, source: SourceWithUrls, progress: (n
     seenCats.add(ext);
     catRows.push({ ext, name: String(c.category_name ?? ext).slice(0, 300), order: i });
   });
-  const catIdByExt = await upsertCategories(sourceId, catRows);
+  const { catIdByExt, skipped: skippedCats } = await upsertCategories(sourceId, catRows);
+  const counter = categoryCounter();
+  let skipped = 0;
 
   // Channels: streamed, deduped by stream_id, upserted 1000 at a time.
   const ids = await loadIdState(sourceId);
@@ -314,9 +344,16 @@ async function syncXtream(sourceId: string, source: SourceWithUrls, progress: (n
     if (!Number.isSafeInteger(id) || id <= 0 || id > 2_147_483_647 || seenStreams.has(id)) return;
     seenStreams.add(id);
     const ext = s.category_id ?? s.category_ids?.[0];
+    const categoryId = ext != null ? (catIdByExt.get(String(ext)) ?? null) : null;
+    counter.add(categoryId);
+    if (categoryId && skippedCats.has(categoryId)) {
+      skipped++;
+      position++;
+      return;
+    }
     const d = Number(s.tv_archive_duration);
     batch.push({
-      categoryId: ext != null ? (catIdByExt.get(String(ext)) ?? null) : null,
+      categoryId,
       streamId: id,
       name: String(s.name ?? `Channel ${s.stream_id}`).slice(0, 300),
       logo: s.stream_icon ? String(s.stream_icon).slice(0, 1000) : null,
@@ -330,7 +367,8 @@ async function syncXtream(sourceId: string, source: SourceWithUrls, progress: (n
     if (batch.length >= BATCH) await flush();
   });
   await flush();
-  return { channels: written, categories: catRows.length, created: ids.created };
+  await counter.save(sourceId);
+  return { channels: written, categories: catRows.length, skipped, created: ids.created };
 }
 
 // ---------- M3U ----------
@@ -350,7 +388,7 @@ async function syncPlaylist(
       const g = e.group ?? "Ungrouped";
       if (!groups.has(g)) groups.set(g, groups.size);
     });
-    const catIdByExt = await upsertCategories(
+    const { catIdByExt, skipped: skippedCats } = await upsertCategories(
       sourceId,
       [...groups].map(([name, order]) => ({ ext: name, name, order })),
     );
@@ -368,14 +406,23 @@ async function syncPlaylist(
       await progress(written);
     };
     const seenUrls = new Set<string>();
+    const counter = categoryCounter();
+    let skipped = 0;
     const { header, skippedVod } = await readPlaylist(path, async (e: PlaylistEntry) => {
       if (seenUrls.has(e.url)) return; // same stream listed twice
       seenUrls.add(e.url);
+      const categoryId = catIdByExt.get(e.group ?? "Ungrouped") ?? null;
+      counter.add(categoryId);
+      if (categoryId && skippedCats.has(categoryId)) {
+        skipped++;
+        position++;
+        return;
+      }
       let id = streamIdFor(e.url);
       while (used.has(id)) id = id >= 2_147_483_646 ? 1 : id + 1;
       used.add(id);
       batch.push({
-        categoryId: catIdByExt.get(e.group ?? "Ungrouped") ?? null,
+        categoryId,
         streamId: id,
         name: e.name,
         logo: e.logo,
@@ -389,7 +436,8 @@ async function syncPlaylist(
       if (batch.length >= BATCH) await flush();
     });
     await flush();
-    if (!written) throw new PlaylistError("The playlist has no live channels.");
+    if (!written && !skipped) throw new PlaylistError("The playlist has no live channels.");
+    await counter.save(sourceId);
 
     // The playlist's own guide links (url-tvg) become guide feeds for this source.
     const existing = await db.epgSource.findMany({ where: { sourceId }, select: { url: true, priority: true } });
@@ -401,6 +449,7 @@ async function syncPlaylist(
     return {
       channels: written,
       categories: groups.size,
+      skipped,
       note: skippedVod ? `skipped ${skippedVod.toLocaleString()} movies/series` : undefined,
       created: ids.created,
     };
@@ -442,6 +491,7 @@ export async function syncChannels(sourceId: string): Promise<void> {
     const stats = {
       channels: r.channels,
       categories: r.categories,
+      skipped: r.skipped,
       removedChannels: removedChannels.count,
       removedCategories: removedCategories.count,
       relinked: link.relinked,
@@ -450,6 +500,7 @@ export async function syncChannels(sourceId: string): Promise<void> {
     };
     const notes = [
       r.note,
+      r.skipped ? `skipped ${r.skipped.toLocaleString()} in categories not imported` : null,
       carriedTotal ? `copied ${carriedTotal.toLocaleString()} fixes from the previous playlist` : null,
       link.relinked ? `re-linked ${link.relinked.toLocaleString()} channels the provider re-numbered` : null,
       link.ambiguous.length
@@ -477,11 +528,19 @@ export async function syncChannels(sourceId: string): Promise<void> {
     console.error(`[sync] source ${sourceId} failed: ${message}`);
   } finally {
     running.delete(sourceId);
+    if (again.delete(sourceId)) startChannelSync(sourceId);
   }
 }
 
-/** Starts a sync without waiting for it (used by "Sync now" buttons). */
-export function startChannelSync(sourceId: string) {
+/**
+ * Starts a sync without waiting for it (used by "Sync now" buttons). With `afterRunning`, a sync that
+ * is already running is followed by another one (its category choices may be out of date).
+ */
+export function startChannelSync(sourceId: string, afterRunning = false) {
+  if (afterRunning && running.has(sourceId)) {
+    again.add(sourceId);
+    return;
+  }
   void syncChannels(sourceId).catch((err) => console.error("[sync]", err));
 }
 

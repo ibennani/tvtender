@@ -6,7 +6,16 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { categoryGroup, summarizeGroups } from "@/lib/categories";
 import { db } from "@/lib/db";
-import { applyCategoryGroups, bulkCategories, setHideNewCategories, toggleCategory } from "../../player-actions";
+import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
+import { SubmitButton } from "@/components/SubmitButton";
+import {
+  applyCategoryGroups,
+  bulkCategories,
+  setNewCategories,
+  skipCategory,
+  skipHiddenCategories,
+  toggleCategory,
+} from "../../player-actions";
 import { GroupPicker } from "./GroupPicker";
 
 export default async function CategoriesPage({
@@ -14,28 +23,39 @@ export default async function CategoriesPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ q?: string; ok?: string; group?: string }>;
+  searchParams: Promise<{ q?: string; ok?: string; group?: string; did?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
-  const { q = "", ok, group } = await searchParams;
-  const source = await db.source.findUnique({ where: { id }, select: { id: true, name: true, hideNewCategories: true } });
+  const { q = "", ok, group, did } = await searchParams;
+  const source = await db.source.findUnique({ where: { id }, select: { id: true, name: true, hideNewCategories: true, skipNewCategories: true } });
   if (!source) notFound();
 
-  const all = await db.category.findMany({
+  const rows = await db.category.findMany({
     where: { sourceId: id },
     orderBy: { sortOrder: "asc" },
-    select: { id: true, name: true, hidden: true, _count: { select: { channels: true } } },
+    select: { id: true, name: true, hidden: true, skipped: true, providerChannels: true, _count: { select: { channels: true } } },
   });
+  // Categories that aren't imported have no stored channels; show what the provider listed at the last sync.
+  const all = rows.map((c) => ({ ...c, count: c.skipped ? c.providerChannels : c._count.channels }));
   const groups = summarizeGroups(all);
   const visible = all.filter((c) => !c.hidden);
-  const visibleChannels = visible.reduce((n, c) => n + c._count.channels, 0);
+  const visibleChannels = visible.reduce((n, c) => n + c.count, 0);
+  const hiddenStored = all.filter((c) => c.hidden && !c.skipped);
+  const hiddenStoredChannels = hiddenStored.reduce((n, c) => n + c.count, 0);
+  const skipped = all.filter((c) => c.skipped);
+  const skippedChannels = skipped.reduce((n, c) => n + c.count, 0);
+  const inHidden = { channel: { sourceId: id, category: { hidden: true, skipped: false } } };
+  const [listEntries, favorites] = hiddenStoredChannels
+    ? await Promise.all([db.playerChannel.count({ where: inHidden }), db.profileFavorite.count({ where: inHidden })])
+    : [0, 0];
+  const newMode = source.skipNewCategories ? "skip" : source.hideNewCategories ? "hidden" : "visible";
 
   const terms = q.toLowerCase().split(",").map((t) => t.trim()).filter(Boolean);
   const list = all
     .filter((c) => !group || categoryGroup(c.name) === group)
     .filter((c) => terms.length === 0 || terms.some((t) => c.name.toLowerCase().includes(t)));
-  const listChannels = list.reduce((n, c) => n + c._count.channels, 0);
+  const listChannels = list.reduce((n, c) => n + c.count, 0);
   const showList = !!group || terms.length > 0;
 
   return (
@@ -49,18 +69,69 @@ export default async function CategoriesPage({
           Players see <strong>{visible.length}</strong> of {all.length} categories · <strong>{visibleChannels.toLocaleString()}</strong> channels
         </span>
         <span className="spacer" />
-        <span className="meta" title={!source.hideNewCategories && visible.length < all.length ? "Since you've curated the list, you probably want new ones hidden." : undefined}>
-          New categories start {source.hideNewCategories ? "hidden" : "visible"} ·
-        </span>
-        <form action={setHideNewCategories}>
+        <form action={setNewCategories} className="inline-form meta">
           <input type="hidden" name="sourceId" value={id} />
-          <input type="hidden" name="value" value={String(!source.hideNewCategories)} />
-          <button type="submit" className="link" style={{ fontSize: 13 }}>
-            {source.hideNewCategories ? "Make them visible" : "Hide them"}
-          </button>
+          <span>New categories</span>
+          <AutoSubmitSelect
+            name="value"
+            value={newMode}
+            label="New categories"
+            options={[
+              { value: "visible", label: "start visible" },
+              { value: "hidden", label: "start hidden" },
+              { value: "skip", label: "aren't imported" },
+            ]}
+          />
         </form>
       </div>
-      {ok && <MessageBar tone="success">Updated {ok} categories.</MessageBar>}
+      {ok && (
+        <MessageBar tone="success">
+          {did === "skip"
+            ? `${ok === "1" ? "1 category" : `${ok} categories`} won't be imported any more. Their channels have been removed.`
+            : `Updated ${ok} categories.`}
+        </MessageBar>
+      )}
+
+      {(hiddenStoredChannels > 0 || skipped.length > 0) && (
+        <div className="card import-card">
+          <div>
+            <strong>{(visibleChannels + hiddenStoredChannels).toLocaleString()}</strong> channels stored
+            {hiddenStoredChannels > 0 && (
+              <>, of which <strong>{hiddenStoredChannels.toLocaleString()}</strong> are in hidden categories</>
+            )}
+            {skipped.length > 0 && (
+              <span className="muted">
+                {" "}· {skipped.length} categor{skipped.length === 1 ? "y isn't" : "ies aren't"} imported (
+                {skippedChannels.toLocaleString()} channels)
+              </span>
+            )}
+            {hiddenStoredChannels > 0 && (
+              <p className="hint" style={{ margin: "4px 0 0" }}>
+                Hidden channels are still downloaded and stored at every sync. Not importing them keeps the
+                database smaller and syncs faster.
+              </p>
+            )}
+          </div>
+          {hiddenStoredChannels > 0 && (
+            <form action={skipHiddenCategories}>
+              <input type="hidden" name="sourceId" value={id} />
+              <SubmitButton
+                className="secondary"
+                pendingText="Removing…"
+                confirm={
+                  `Stop importing ${hiddenStored.length === 1 ? "the hidden category" : `the ${hiddenStored.length} hidden categories`}? Their ${hiddenStoredChannels.toLocaleString()} channels are removed now and skipped at every sync.` +
+                  (listEntries || favorites
+                    ? ` ${[listEntries && `${listEntries} own-list entr${listEntries === 1 ? "y" : "ies"}`, favorites && `${favorites} favourite${favorites === 1 ? "" : "s"}`].filter(Boolean).join(" and ")} use these channels and will show as missing until the category is imported again.`
+                    : "") +
+                  " Renames and guide matches on these channels are lost. You can import a category again at any time."
+                }
+              >
+                Don&apos;t import hidden categories
+              </SubmitButton>
+            </form>
+          )}
+        </div>
+      )}
 
       {!group && (
         <>
@@ -88,6 +159,16 @@ export default async function CategoriesPage({
           {terms.length > 0 ? (
             <>
               <Bulk sourceId={id} group={group} q={q} mode="hide" scope="matching" label="Hide matching" danger />
+              <Bulk
+                sourceId={id}
+                group={group}
+                q={q}
+                mode="skip"
+                scope="matching"
+                label="Don't import matching"
+                danger
+                confirm="Stop importing the matching categories? Their channels are removed now and skipped at every sync. Own-list entries using them show as missing until you import them again."
+              />
               <Bulk sourceId={id} group={group} q={q} mode="show" scope="matching" label="Show matching" />
               <Bulk sourceId={id} group={group} q={q} mode="hide" scope="others" label={group ? `Hide the rest of ${group}` : "Hide everything else"} danger />
             </>
@@ -118,12 +199,30 @@ export default async function CategoriesPage({
                   {list.map((c) => (
                     <tr key={c.id} className={c.hidden ? "off" : undefined}>
                       <td>{c.name}</td>
-                      <td>{c._count.channels.toLocaleString()}</td>
-                      <td>{c.hidden ? <Status tone="neutral" label="Hidden" /> : <Status tone="success" label="Visible" />}</td>
-                      <td style={{ textAlign: "right" }}>
+                      <td>{c.count.toLocaleString()}</td>
+                      <td>
+                        {c.skipped ? (
+                          <Status tone="neutral" label="Not imported" />
+                        ) : c.hidden ? (
+                          <Status tone="neutral" label="Hidden" />
+                        ) : (
+                          <Status tone="success" label="Visible" />
+                        )}
+                      </td>
+                      <td className="row-actions">
+                        {c.hidden && !c.skipped && (
+                          <form action={skipCategory}>
+                            <input type="hidden" name="id" value={c.id} />
+                            <button type="submit" className="link sm" title="Remove its channels and skip it at every sync">
+                              Don&apos;t import
+                            </button>
+                          </form>
+                        )}
                         <form action={toggleCategory}>
                           <input type="hidden" name="id" value={c.id} />
-                          <button type="submit" className="secondary sm">{c.hidden ? "Show" : "Hide"}</button>
+                          <button type="submit" className="secondary sm" title={c.skipped ? "Imports its channels with a sync started now" : undefined}>
+                            {c.hidden ? "Show" : "Hide"}
+                          </button>
                         </form>
                       </td>
                     </tr>
@@ -143,10 +242,11 @@ function Bulk(props: {
   sourceId: string;
   group?: string;
   q: string;
-  mode: "show" | "hide";
+  mode: "show" | "hide" | "skip";
   scope: string;
   label: string;
   danger?: boolean;
+  confirm?: string;
 }) {
   return (
     <form action={bulkCategories}>
@@ -155,7 +255,9 @@ function Bulk(props: {
       <input type="hidden" name="q" value={props.q} />
       <input type="hidden" name="mode" value={props.mode} />
       <input type="hidden" name="scope" value={props.scope} />
-      <button type="submit" className={props.danger ? "danger" : "secondary"}>{props.label}</button>
+      <SubmitButton className={props.danger ? "danger" : "secondary"} confirm={props.confirm}>
+        {props.label}
+      </SubmitButton>
     </form>
   );
 }

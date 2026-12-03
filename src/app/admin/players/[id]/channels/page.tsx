@@ -47,7 +47,7 @@ export default async function PlayerChannelsPage({ params }: { params: Promise<{
   const [visibleCount, categories, others] = await Promise.all([
     db.channel.count({ where: visibleChannelWhere(login.sourceId) }),
     db.category.findMany({
-      where: { sourceId: login.sourceId },
+      where: { sourceId: login.sourceId, skipped: false }, // not-imported ones have no channels to pick
       orderBy: [{ hidden: "asc" }, { sortOrder: "asc" }],
       select: { id: true, name: true, hidden: true, _count: { select: { channels: true } } },
     }),

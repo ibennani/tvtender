@@ -2,6 +2,10 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- Categories can be left out entirely: "Don't import" removes a category's channels and skips them at every sync, so hidden channels no longer fill the database. A playlist's Categories page offers "Don't import hidden categories" in one click (it asks first and says how many own-list entries and favourites use those channels), "Don't import matching" next to the keyword search, and per category. Showing such a category imports it again with a sync started right away. New categories can now start visible, hidden or not imported.
+
 ## 0.7.0 (2026-12-03)
 
 - Guide coverage: Admin → EPG and each playlist show how many visible channels have a guide and where the guides come from (the provider's own guide or other feeds, with the share), plus channels that show their name or event. Admin → EPG adds a total for all playlists. The breakdown appears after the next guide refresh.

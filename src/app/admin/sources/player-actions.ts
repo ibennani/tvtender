@@ -11,6 +11,7 @@ import { categoryGroup } from "@/lib/categories";
 import { encryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { requestGuideRefresh } from "@/lib/epg/refresh";
+import { isSyncRunning, startChannelSync } from "@/lib/sync";
 import { generatePlayerPassword, generatePlayerUsername } from "@/lib/player";
 import { userLabel } from "@/lib/users";
 
@@ -132,7 +133,42 @@ export async function movePlayerLogin(formData: FormData) {
 // ---------- Categories ----------
 
 /**
- * Bulk show/hide. Optional `group` limits it to one group code (e.g. US); `q` is a comma-separated
+ * "Don't import": the categories stay listed (hidden) but their channels are deleted now and skipped by
+ * every sync. Own-list entries for those channels show as missing until the category is imported again.
+ */
+async function skipCategories(sourceId: string, ids: string[]) {
+  if (!ids.length) return 0;
+  const [res] = await db.$transaction([
+    db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: true, skipped: true } }),
+    db.channel.deleteMany({ where: { sourceId, categoryId: { in: ids } } }),
+  ]);
+  // A sync already under way read the old choices and may write these channels back: run it again.
+  if (isSyncRunning(sourceId)) startChannelSync(sourceId, true);
+  return res.count;
+}
+
+/** Shows categories, importing the ones that weren't (their channels arrive with a sync started now). */
+async function showCategories(sourceId: string, ids: string[]) {
+  if (!ids.length) return 0;
+  const imported = await db.category.count({ where: { sourceId, id: { in: ids }, skipped: true } });
+  const res = await db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: false, skipped: false } });
+  if (imported) startChannelSync(sourceId, true);
+  return res.count;
+}
+
+/** "Don't import any hidden category": the one-click clean-up. */
+export async function skipHiddenCategories(formData: FormData) {
+  const admin = await requireAdmin();
+  const sourceId = str(formData, "sourceId");
+  const ids = (await db.category.findMany({ where: { sourceId, hidden: true, skipped: false }, select: { id: true } })).map((c) => c.id);
+  const count = await skipCategories(sourceId, ids);
+  await audit(admin.userId, "categories.skip", sourceId, { scope: "hidden", count });
+  await requestGuideRefresh(sourceId);
+  redirect(`/admin/sources/${sourceId}/categories?ok=${count}&did=skip`);
+}
+
+/**
+ * Bulk show/hide/don't import. Optional `group` limits it to one group code (e.g. US); `q` is a comma-separated
  * keyword filter. scope: "matching" (group + q), "others" (in the group/source but NOT matching q), "all".
  */
 export async function bulkCategories(formData: FormData) {
@@ -140,7 +176,8 @@ export async function bulkCategories(formData: FormData) {
   const sourceId = str(formData, "sourceId");
   const q = str(formData, "q");
   const group = str(formData, "group");
-  const hidden = str(formData, "mode") === "hide";
+  const mode = str(formData, "mode");
+  const hidden = mode !== "show";
   const scope = str(formData, "scope");
   const terms = q.toLowerCase().split(",").map((t) => t.trim()).filter(Boolean);
   const matches = (name: string) => terms.length === 0 || terms.some((t) => name.toLowerCase().includes(t));
@@ -150,10 +187,20 @@ export async function bulkCategories(formData: FormData) {
     .filter((c) => !group || categoryGroup(c.name) === group)
     .filter((c) => (scope === "others" ? terms.length > 0 && !matches(c.name) : scope === "all" || matches(c.name)))
     .map((c) => c.id);
-  const res = await db.category.updateMany({ where: { id: { in: ids } }, data: { hidden } });
-  await audit(admin.userId, "categories.bulk", sourceId, { q, group, hidden, scope, count: res.count });
+  const count =
+    mode === "skip"
+      ? await skipCategories(sourceId, ids)
+      : mode === "show"
+        ? await showCategories(sourceId, ids)
+        : (await db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: true } })).count;
+  await audit(admin.userId, "categories.bulk", sourceId, { q, group, hidden, mode, scope, count });
   await requestGuideRefresh(sourceId);
-  const back = new URLSearchParams({ ...(group ? { group } : {}), ...(q ? { q } : {}), ok: String(res.count) });
+  const back = new URLSearchParams({
+    ...(group ? { group } : {}),
+    ...(q ? { q } : {}),
+    ok: String(count),
+    ...(mode === "skip" ? { did: "skip" } : {}),
+  });
   redirect(`/admin/sources/${sourceId}/categories?${back}`);
 }
 
@@ -172,10 +219,8 @@ export async function applyCategoryGroups(formData: FormData) {
     if (show.has(g) && !was.has(g)) toShow.push(c.id);
     else if (!show.has(g) && was.has(g)) toHide.push(c.id);
   }
-  await db.$transaction([
-    db.category.updateMany({ where: { id: { in: toShow } }, data: { hidden: false } }),
-    db.category.updateMany({ where: { id: { in: toHide } }, data: { hidden: true } }),
-  ]);
+  await showCategories(sourceId, toShow);
+  await db.category.updateMany({ where: { id: { in: toHide } }, data: { hidden: true } });
   await audit(admin.userId, "categories.groups", sourceId, { show: [...show], shown: toShow.length, hidden: toHide.length });
   await requestGuideRefresh(sourceId);
   redirect(`/admin/sources/${sourceId}/categories?ok=${toShow.length + toHide.length}`);
@@ -185,14 +230,31 @@ export async function toggleCategory(formData: FormData) {
   await requireAdmin();
   const id = str(formData, "id");
   const cat = await db.category.findUniqueOrThrow({ where: { id } });
-  await db.category.update({ where: { id }, data: { hidden: !cat.hidden } });
+  if (cat.hidden) await showCategories(cat.sourceId, [id]);
+  else await db.category.update({ where: { id }, data: { hidden: true } });
   await requestGuideRefresh(cat.sourceId);
   revalidatePath(`/admin/sources/${cat.sourceId}/categories`);
 }
 
-export async function setHideNewCategories(formData: FormData) {
+/** One category to "Don't import". */
+export async function skipCategory(formData: FormData) {
+  const admin = await requireAdmin();
+  const id = str(formData, "id");
+  const cat = await db.category.findUniqueOrThrow({ where: { id } });
+  await skipCategories(cat.sourceId, [id]);
+  await audit(admin.userId, "categories.skip", cat.sourceId, { name: cat.name });
+  await requestGuideRefresh(cat.sourceId);
+  revalidatePath(`/admin/sources/${cat.sourceId}/categories`);
+}
+
+/** New categories start visible, hidden, or not imported. */
+export async function setNewCategories(formData: FormData) {
   await requireAdmin();
   const sourceId = str(formData, "sourceId");
-  await db.source.update({ where: { id: sourceId }, data: { hideNewCategories: formData.get("value") === "true" } });
+  const value = str(formData, "value");
+  await db.source.update({
+    where: { id: sourceId },
+    data: { hideNewCategories: value === "hidden", skipNewCategories: value === "skip" },
+  });
   revalidatePath(`/admin/sources/${sourceId}/categories`);
 }

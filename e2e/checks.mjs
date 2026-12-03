@@ -231,6 +231,56 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await shot("03-categories");
     return "hidden";
   });
+  await step("Don't import: hidden categories' channels are removed and skipped at sync; showing one imports it again", async () => {
+    const carol = await addPlaylist({ type: "XTREAM", name: "Carol provider", urls: PROV, username: "carol", password: "pw3" });
+    await waitForChannels(carol, 10);
+    const cats = `${B}/admin/sources/${carol}/categories`;
+    await page.goto(`${cats}?q=UK`);
+    expect((await page.locator("button", { hasText: "Don't import hidden categories" }).count()) === 0, "clean-up offered with nothing hidden");
+    await page.locator("tr", { hasText: "UK| ENTERTAINMENT" }).locator('button:has-text("Hide")').click();
+    await until(async () => (await page.locator("button", { hasText: "Don't import hidden categories" }).count()) === 1, "clean-up not offered");
+    expect(/of which 2 are in hidden categories/.test(await text()), "hidden count missing");
+    await shot("03b-categories-hidden");
+    let asked = "";
+    page.once("dialog", (d) => ((asked = d.message()), d.accept()));
+    await Promise.all([page.waitForURL(/did=skip/), page.click("button:has-text(\"Don't import hidden categories\")")]);
+    expect(/Stop importing the hidden category\? Their 2 channels/.test(asked), `confirm: ${asked}`);
+    expect(/1 category won't be imported any more/.test(await notice()), await notice());
+    await page.goto(`${cats}?q=UK`);
+    const row = page.locator("tr", { hasText: "UK| ENTERTAINMENT" });
+    expect(/Not imported/.test(await row.innerText()) && /\b2\b/.test(await row.innerText()), await row.innerText());
+    await shot("03c-categories-not-imported");
+    expect(/1 category isn't imported \(2 channels\)/.test(await text()), "not-imported summary missing");
+    await page.goto(`${B}/admin/sources/${carol}`);
+    expect((await page.locator(".stat .value").first().innerText()) === "8", "UK channels still stored");
+
+    // A sync skips them and says so.
+    await page.click('button:has-text("Sync channels now")');
+    await until(async () => {
+      await page.goto(`${B}/admin/sources/${carol}`);
+      return /skipped 2 in categories not imported/.test(await text());
+    }, "sync didn't skip");
+    expect((await page.locator(".stat .value").first().innerText()) === "8", "sync stored skipped channels");
+
+    // Showing it imports it again (with a sync started right away).
+    await page.goto(`${cats}?q=UK`);
+    await page.locator("tr", { hasText: "UK| ENTERTAINMENT" }).locator('button:has-text("Show")').click();
+    await waitForChannels(carol, 10);
+    await page.goto(`${cats}?q=UK`);
+    expect(/Visible/.test(await page.locator("tr", { hasText: "UK| ENTERTAINMENT" }).innerText()), "not visible again");
+
+    // New categories: three choices, saved on change.
+    await page.goto(cats);
+    await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), page.getByLabel("New categories").selectOption("skip")]);
+    await until(async () => (await page.reload(), (await page.getByLabel("New categories").inputValue()) === "skip"), "setting not saved");
+    await shot("03d-categories-new");
+
+    // Clean up so later steps see the same playlists as before.
+    await page.goto(`${B}/admin/sources/${carol}`);
+    await page.locator('input[name="confirm"]').check();
+    await Promise.all([page.waitForURL(/ok=deleted/), page.click('button:has-text("Delete playlist")')]);
+    return "2 channels skipped, sync skipped them, imported again";
+  });
   await step("Playlist sub-pages render: guide matches, logos", async () => {
     for (const p of [`/admin/sources/${alice}/guide`, `/admin/sources/${alice}/logos`]) {
       const r = await page.goto(B + p);

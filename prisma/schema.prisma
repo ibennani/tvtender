@@ -121,6 +121,8 @@ model Source {
   lastError         String?
   /// When true, categories that first appear in a sync start hidden (keeps a curated list curated).
   hideNewCategories Boolean    @default(false)
+  /// When true, categories that first appear in a sync are not imported (implies hidden).
+  skipNewCategories Boolean    @default(false)
   /// Fixes copied from a previous playlist, waiting for this one's channels to load (see src/lib/carry-fixes.ts).
   pendingFixes      Json?
   /// When true, library/guide logos are used even when the provider sends its own.
@@ -161,6 +163,10 @@ model Category {
   name       String
   sortOrder  Int      @default(0)
   hidden     Boolean  @default(false)
+  /// "Don't import": channels in it are not stored at sync (always hidden too).
+  skipped    Boolean  @default(false)
+  /// Channels the provider listed in it at the last sync (stored or not).
+  providerChannels Int @default(0)
   /// Set on every sync; categories the provider dropped are deleted after a successful sync.
   lastSeenAt DateTime @default(now())
 
