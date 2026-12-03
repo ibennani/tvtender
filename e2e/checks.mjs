@@ -525,6 +525,70 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(/Now: CNN Live/.test(t), `CNN lost its guide: ${t}`);
     return "CNN kept Now: CNN Live after the feed left it out";
   });
+  await step("A feed's times can be shifted: TVs get the programmes moved", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const foxStart = async () => {
+      const xml = await (await admin.request.get(`${B}/xmltv.php?${q}`)).text();
+      const m = /<programme start="(\d{14}) \+0000"[^>]*channel="FoxNews\.us"><title>Fox News Live</.exec(xml);
+      expect(m, "Fox News Live missing from xmltv");
+      const s = m[1];
+      return Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(8, 10), +s.slice(10, 12));
+    };
+    const done = () => (appLog().match(/\[guide\] refresh done/g) ?? []).length;
+    const shiftTo = async (minutes, label) => {
+      await page.goto(`${B}/admin/sources/${alice}#guide`);
+      const row = page.locator(".feed-row", { hasText: "Provider guide" });
+      await row.locator("summary").click();
+      await row.locator('a:has-text("Edit times")').click();
+      await page.locator('.feed-edit select[name="shiftMinutes"]').selectOption(String(minutes));
+      await page.locator('.feed-edit button:has-text("Save")').click();
+      await page.waitForURL(/ok=epgedit/);
+      if (label) expect((await page.locator(".feed-stats", { hasText: label }).count()) === 1, `row doesn't say ${label}`);
+      const before = done();
+      await page.goto(`${B}/admin/guides`);
+      await page.locator('button:has-text("Refresh now")').click();
+      await until(async () => done() > before, "guide refresh didn't finish", 120_000);
+    };
+    const was = await foxStart();
+    await shiftTo(180, "times +3 h");
+    const moved = await foxStart();
+    // The fake feed's times follow the clock, so a few minutes pass between downloads.
+    expect(Math.abs(moved - was - 3 * 3600e3) <= 5 * 60e3, `moved by ${(moved - was) / 60e3} min`);
+    await shiftTo(0, null); // back, for the checks that follow
+    expect(Math.abs((await foxStart()) - was) <= 5 * 60e3, "not back after shift 0");
+    return "provider guide +3 h: Fox News Live starts 3 h later on TVs; back at 0";
+  });
+  await step("Settings → Guide: channel name as the guide for channels without one, then off", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const done = () => (appLog().match(/\[guide\] refresh done/g) ?? []).length;
+    const setNamed = async (on) => {
+      await page.goto(`${B}/admin/settings#guide`);
+      await page.locator('input[name="namedGuides"]').setChecked(on);
+      await page.locator('button:has-text("Save guide settings")').click();
+      await page.waitForURL(/ok=guide/);
+      const before = done();
+      await page.goto(`${B}/admin/guides`);
+      await page.locator('button:has-text("Refresh now")').click();
+      await until(async () => done() > before, "guide refresh didn't finish", 120_000);
+    };
+    await setNamed(true);
+    // NHL Network is in no feed: TVs get its name as the guide.
+    const streams = await (await admin.request.get(`${B}/player_api.php?${q}&action=get_live_streams`)).json();
+    const nhl = streams.find((s) => s.name === "NHL Network");
+    expect(nhl && /^name-\d+$/.test(nhl.epg_channel_id ?? ""), `NHL guide id: ${nhl?.epg_channel_id}`);
+    const xml = await (await admin.request.get(`${B}/xmltv.php?${q}`)).text();
+    expect(xml.includes(`channel="${nhl.epg_channel_id}"><title>NHL Network</title>`), "no name guide in xmltv");
+    const short = await (await admin.request.get(`${B}/player_api.php?${q}&action=get_short_epg&stream_id=${nhl.stream_id}`)).json();
+    const title = Buffer.from(short.epg_listings?.[0]?.title ?? "", "base64").toString();
+    expect(title === "NHL Network", `short epg: ${title}`);
+    await page.goto(`${B}/admin/sources/${alice}/guide?q=nhl`);
+    expect(/Name as guide/.test(await page.locator("table.dense").innerText()), "guide page doesn't show Name as guide");
+    await shot("11d-guide-named");
+    await setNamed(false);
+    const after = await (await admin.request.get(`${B}/xmltv.php?${q}`)).text();
+    expect(!/channel="name-\d+"/.test(after), "name guide still sent with the setting off");
+    return "on: NHL Network gets name-<id> with 'NHL Network' in xmltv and short EPG; off: gone";
+  });
   await step("Sports page: scheduled games with the channels that show them, reruns left out", async () => {
     await page.goto(`${B}/admin/sports?source=${alice}`);
     const t = await text();

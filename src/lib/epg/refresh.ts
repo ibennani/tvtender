@@ -11,8 +11,9 @@ import { refreshLogos } from "../logos";
 import { visibleChannelWhere } from "../player";
 import { downloadProviderXmltv, type SourceWithUrls } from "../xtream";
 import { channelCountry, GuideIndex, matchChannels, type FeedChannel } from "./match";
-import { guideDays, loadGuideSettings } from "../guide-settings";
+import { guideDays, loadGuideSettings, namedGuidesForAll } from "../guide-settings";
 import { isEventChannel } from "./events";
+import { is247 } from "./named";
 import { downloadTo, readChannels, readProgrammes } from "./xmltv";
 
 const REFRESH_AFTER_MS = 12 * 3_600_000;
@@ -120,6 +121,8 @@ export async function rematchSource(sourceId: string) {
     if (r.target || r.how) continue;
     const c = byId.get(r.id)!;
     if (isEventChannel(c.name, c.categoryName, channelCountry(c), now)) r.how = "event";
+    // 24/7 channels, and with the setting on every other channel, get a guide made from the name (named.ts).
+    else if (is247(c.name, c.categoryName) || namedGuidesForAll()) r.how = "named";
   }
   for (let i = 0; i < results.length; i += WRITE_BATCH) {
     const b = results.slice(i, i + WRITE_BATCH);
@@ -151,10 +154,13 @@ export async function rematchSource(sourceId: string) {
 }
 
 /** Replaces a feed's programmes with this download's, except for `keep` (channels it left out, see droppedInUse). */
-async function storeProgrammes(feedId: string, path: string, wanted: Set<string>, keep: string[]) {
+async function storeProgrammes(feedId: string, path: string, wanted: Set<string>, keep: string[], shiftMinutes: number) {
   const now = Date.now();
-  const from = new Date(now - PAST_MS);
-  const to = new Date(now + guideDays() * 86_400_000);
+  const shift = shiftMinutes * 60_000;
+  // The window is in corrected time; the file's times are shift behind it.
+  const from = new Date(now - PAST_MS - shift);
+  const to = new Date(now + guideDays() * 86_400_000 - shift);
+  const moved = (d: Date) => new Date(d.getTime() + shift).toISOString();
   return db.$transaction(
     async (tx) => {
       await tx.$executeRaw`DELETE FROM "Program" WHERE "epgSourceId" = ${feedId} AND NOT ("epgChannelId" = ANY(${keep}::text[]))`;
@@ -163,8 +169,8 @@ async function storeProgrammes(feedId: string, path: string, wanted: Set<string>
         await tx.$executeRaw`
           INSERT INTO "Program" ("epgSourceId", "epgChannelId", "start", "stop", "title", "description", "subTitle", "category", "flags")
           SELECT ${feedId}::text, ch, s::timestamp, e::timestamp, ti, de, su, ca, fl
-          FROM unnest(${rows.map((r) => r.channel)}::text[], ${rows.map((r) => r.start.toISOString())}::text[],
-                      ${rows.map((r) => r.stop.toISOString())}::text[], ${rows.map((r) => r.title)}::text[],
+          FROM unnest(${rows.map((r) => r.channel)}::text[], ${rows.map((r) => moved(r.start))}::text[],
+                      ${rows.map((r) => moved(r.stop))}::text[], ${rows.map((r) => r.title)}::text[],
                       ${rows.map((r) => r.description)}::text[], ${rows.map((r) => r.subTitle)}::text[],
                       ${rows.map((r) => r.category)}::text[], ${rows.map((r) => r.flags)}::int[]) AS t(ch, s, e, ti, de, su, ca, fl)`;
       });
@@ -228,7 +234,7 @@ export async function refreshGuides(): Promise<void> {
           console.log(`[guide] ${f.name}: kept the stored guide of ${dropped.length} channel(s) missing from this download`);
         }
         const count = await storeFeedChannels(f.id, [...read.channels, ...dropped]);
-        await db.epgSource.update({ where: { id: f.id }, data: { channelCount: count, dataUntil: read.until, lastError: null } });
+        await db.epgSource.update({ where: { id: f.id }, data: { channelCount: count, dataUntil: read.until && new Date(read.until.getTime() + f.shiftMinutes * 60_000), lastError: null } });
         files.set(f.id, path);
       } catch (err) {
         console.error(`[guide] feed ${f.name} failed: ${msg(err)}`);
@@ -284,7 +290,7 @@ export async function refreshGuides(): Promise<void> {
         const keep = kept.get(f.id) ?? [];
         const want = new Set(wanted.get(f.id) ?? []);
         keep.forEach((id) => want.delete(id)); // not in this file anyway
-        const count = await storeProgrammes(f.id, path, want, keep);
+        const count = await storeProgrammes(f.id, path, want, keep, f.shiftMinutes);
         await db.epgSource.update({ where: { id: f.id }, data: { programCount: count, lastSyncAt: new Date(), lastError: null } });
       } catch (err) {
         console.error(`[guide] programmes for ${f.name} failed: ${msg(err)}`);

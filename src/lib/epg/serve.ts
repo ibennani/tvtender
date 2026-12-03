@@ -4,13 +4,14 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { playerLogo } from "../logos";
 import { visibleChannelWhere } from "../player";
-import { eventGuide, eventGuideId, parseEvent } from "./events";
+import { eventGuide, eventGuideId, parseEvent, type GuideEntry } from "./events";
+import { is247, namedGuide, namedGuideId } from "./named";
 import { eventGuideFix } from "../sports-guide";
 import { channelCountry } from "./match";
 import { feedsForSource } from "./refresh";
 
 /**
- * The guide id players get for a channel. Matched id first, then a built event guide;
+ * The guide id players get for a channel. Matched id first, then a built event or name guide;
  * other unmatched channels keep the provider's.
  */
 export function guideId(c: {
@@ -21,11 +22,21 @@ export function guideId(c: {
   epgChannelId: string | null;
 }) {
   if (!c.epgMatch && c.epgMatchHow === "event") return eventGuideId(c.hubId);
+  if (!c.epgMatch && c.epgMatchHow === "named") return namedGuideId(c.hubId);
   return c.epgMatch ?? c.epgOverride ?? c.epgChannelId ?? null;
 }
 
 const countryOf = (c: { name: string; category: { name: string } | null }) =>
   channelCountry({ name: c.name, categoryName: c.category?.name ?? null });
+
+type BuiltGuideChannel = { hubId: number; name: string; epgMatchHow: string | null; category: { name: string } | null };
+const BUILT = ["event", "named"];
+
+/** A channel's built guide (event or name) and its id; see events.ts and named.ts. */
+function builtGuide(c: BuiltGuideChannel, now: Date, fix: Awaited<ReturnType<typeof eventGuideFix>> | undefined): { id: string; rows: GuideEntry[] } {
+  if (c.epgMatchHow === "named") return { id: namedGuideId(c.hubId), rows: namedGuide(c.name, is247(c.name, c.category?.name ?? null), now) };
+  return { id: eventGuideId(c.hubId), rows: eventGuide(c.name, countryOf(c), now, fix) };
+}
 
 /**
  * The channel name players see: the admin's rename, else for event channels just the event
@@ -99,9 +110,9 @@ export async function xmltvResponse(
   for (const [feedId, ids] of byFeed)
     for (let i = 0; i < ids.length; i += ID_CHUNK) chunks.push({ feedId, ids: ids.slice(i, i + ID_CHUNK) });
 
-  // Event / PPV channels: a guide built from the channel name, after the stored programmes.
+  // Event / PPV and 24/7 channels: a guide built from the channel name, after the stored programmes.
   const events = await db.channel.findMany({
-    where: { ...scope, epgMatch: null, epgMatchHow: "event" },
+    where: { ...scope, epgMatch: null, epgMatchHow: { in: BUILT } },
     orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
     select: {
       hubId: true,
@@ -113,11 +124,12 @@ export async function xmltvResponse(
       guideLogo: true,
       teamLogo: true,
       logoOverride: true,
+      epgMatchHow: true,
       category: { select: { name: true } },
     },
   });
   const now = new Date();
-  const fix = events.length ? await eventGuideFix(now) : undefined;
+  const fix = events.some((c) => c.epgMatchHow === "event") ? await eventGuideFix(now) : undefined;
   let eventStep = 0;
 
   const enc = new TextEncoder();
@@ -133,7 +145,8 @@ export async function xmltvResponse(
         }
         for (const c of events) {
           const logo = playerLogo(c, preferFreeLogos);
-          head += `<channel id="${esc(eventGuideId(c.hubId))}"><display-name>${esc(playerChannelName({ ...c, epgMatch: null, epgMatchHow: "event" }, now))}</display-name>`;
+          const id = c.epgMatchHow === "named" ? namedGuideId(c.hubId) : eventGuideId(c.hubId);
+          head += `<channel id="${esc(id)}"><display-name>${esc(playerChannelName({ ...c, epgMatch: null }, now))}</display-name>`;
           if (logo) head += `<icon src="${esc(logo)}"/>`;
           head += "</channel>\n";
         }
@@ -144,8 +157,9 @@ export async function xmltvResponse(
       if (step >= chunks.length && eventStep < events.length) {
         let out = "";
         for (const c of events.slice(eventStep, eventStep + ID_CHUNK)) {
-          const id = esc(eventGuideId(c.hubId));
-          for (const p of eventGuide(c.name, countryOf(c), now, fix)) {
+          const built = builtGuide(c, now, fix);
+          const id = esc(built.id);
+          for (const p of built.rows) {
             out += `<programme start="${xmltvTime(p.start)}" stop="${xmltvTime(p.stop)}" channel="${id}">`;
             out += `<title>${esc(p.title)}</title>`;
             if (p.description) out += `<desc>${esc(p.description)}</desc>`;
@@ -204,9 +218,11 @@ export async function shortEpg(
   limit: number,
 ) {
   const now = new Date();
-  if (!channel.epgMatch && channel.epgMatchHow === "event") {
-    const id = eventGuideId(channel.hubId);
-    const rows = eventGuide(channel.name, countryOf(channel), now, await eventGuideFix(now)).filter((p) => all || p.stop > now);
+  if (!channel.epgMatch && channel.epgMatchHow && BUILT.includes(channel.epgMatchHow)) {
+    const fix = channel.epgMatchHow === "event" ? await eventGuideFix(now) : undefined;
+    const built = builtGuide(channel, now, fix);
+    const id = built.id;
+    const rows = built.rows.filter((p) => all || p.stop > now);
     return {
       epg_listings: rows.slice(0, all ? rows.length : limit).map((p, i) => ({
         id: `${id}-${i}`,

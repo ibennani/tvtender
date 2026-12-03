@@ -170,7 +170,9 @@ all with comments.
 - **Guide (EPG).** Combines the provider's guide with free public feeds (epgshare01, i.mjh.nz presets, or any
   XMLTV URL) and matches channels automatically: guide ids, names, US/Canadian call signs, local stations by
   network, number and city, and regional sports networks. A review page shows unmatched channels with
-  suggestions, and you can match by hand. Each login gets one small XMLTV file with only its channels.
+  suggestions, and you can match by hand. Each login gets one small XMLTV file with only its channels. A feed
+  with the wrong time zone can be shifted. Event slots and 24/7 channels get a guide made from their name
+  (optionally every channel without a guide does).
 - **Own channel list per player**: instead of the playlist's channels, a TV can get up to 400 hand-picked
   channels in your order, numbered 1, 2, 3…, with your own categories as folders. Copy another player's list,
   or download it as an .m3u backup and load it back.
@@ -231,7 +233,7 @@ TV Tender is written by one person, with [Claude Code](https://claude.com/claude
 (commits it helped with say so). I decide the design, review every change, and run it every day for my own
 family's TVs. Nothing is released until the checks below pass.
 
-- **End-to-end browser test** ([e2e/](e2e/README.md)): 45 steps in a real Chrome against the production build,
+- **End-to-end browser test** ([e2e/](e2e/README.md)): 47 steps in a real Chrome against the production build,
   a throwaway Postgres and a fake Xtream provider. It covers first-run setup, sign-in, playlists of every kind,
   categories, the guide, people and players, the TV-app endpoints (`player_api.php`, `get.php`, `xmltv.php`,
   `/live/` redirects), alerts, moving a TV to another provider, a signed-in family member who must not reach the

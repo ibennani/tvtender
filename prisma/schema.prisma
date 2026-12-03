@@ -235,6 +235,8 @@ model EpgSource {
   programCount Int       @default(0)
   /// Latest programme end in the feed's last download: how far ahead its guide data reaches.
   dataUntil    DateTime?
+  /// Moves every programme time by this many minutes (a feed with the wrong time zone). Applied when stored.
+  shiftMinutes Int       @default(0)
 
   programs Program[]
   channels EpgChannel[]
@@ -477,6 +479,8 @@ model GuideSettings {
   guideDays   Int?
   /// Fallback logos from the tv-logos library on GitHub.
   logoLibrary Boolean?
+  /// Every channel without a guide gets one made from its name (24/7 channels always do). Off by default.
+  namedGuides Boolean  @default(false)
   updatedAt   DateTime @updatedAt
 }
 

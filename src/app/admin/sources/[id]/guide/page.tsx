@@ -8,6 +8,7 @@ import { requireAdmin } from "@/lib/auth";
 import { categoryGroup } from "@/lib/categories";
 import { db } from "@/lib/db";
 import { eventGuide } from "@/lib/epg/events";
+import { namedTitle } from "@/lib/epg/named";
 import { eventGuideFix } from "@/lib/sports-guide";
 import { channelCountry, poolEntry, suggest } from "@/lib/epg/match";
 import { loadGuideSettings } from "@/lib/guide-settings";
@@ -86,7 +87,8 @@ export default async function GuideMatchPage({
   for (const c of real) {
     if (c.epgMatch) counts.matched++;
     if (c.epgMatchHow === "manual") counts.manual++;
-    else if (!c.epgMatch && c.epgMatchHow !== "event" && watched(c)) counts.watchedMissing++;
+    // A guide made from the name stands in on TVs; it stays under No guide so a real one can be picked.
+    else if (!c.epgMatch && c.epgMatchHow !== "event" && c.epgMatchHow !== "named" && watched(c)) counts.watchedMissing++;
   }
   const groups = [...new Set(real.map((c) => categoryGroup(c.category?.name ?? "")))].sort();
 
@@ -258,6 +260,11 @@ export default async function GuideMatchPage({
                               </span>
                             ) : null;
                           })()}
+                        </>
+                      ) : c.epgMatchHow === "named" ? (
+                        <>
+                          <Status tone="info" label="Name as guide" title="No feed has this channel: TVs show its name in the guide. Pick a real guide on the right." />
+                          <span className="on-now">Shows: <strong>{namedTitle(c.name)}</strong></span>
                         </>
                       ) : (
                         <Status tone="warning" label="No guide" />

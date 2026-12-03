@@ -291,6 +291,8 @@ details.menu { position: relative; display: inline-block; flex: none; }
 .feed-name { display: flex; flex-direction: column; min-width: 0; flex: 0 1 auto; line-height: 18px; }
 .feed-url { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-stats { font-size: 13px; white-space: nowrap; }
+.feed-edit { margin: 4px 0 10px 30px; align-items: center; }
+.feed-edit label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .feed-list + form, .feed-list + .empty, .empty + form { margin-top: 8px; }
 form.presets { margin-top: 8px; }
 .match-pct { font-size: 13px; }

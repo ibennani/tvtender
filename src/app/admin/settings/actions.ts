@@ -17,6 +17,7 @@ export async function saveGuideSettings(formData: FormData) {
   const next = {
     guideDays: clampDays(days),
     logoLibrary: formData.get("logoLibrary") === "on",
+    namedGuides: formData.get("namedGuides") === "on",
     ignoreWords: parseIgnoreWords(String(formData.get("words") ?? "")),
   };
   const before = await guideSettings();
@@ -24,6 +25,7 @@ export async function saveGuideSettings(formData: FormData) {
   const changed =
     before.guideDays !== next.guideDays ||
     before.logoLibrary !== next.logoLibrary ||
+    before.namedGuides !== next.namedGuides ||
     JSON.stringify(before.ignoreWords) !== JSON.stringify(next.ignoreWords);
   await loadGuideSettings();
   if (changed) {

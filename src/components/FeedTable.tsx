@@ -1,4 +1,5 @@
-import { deleteFeed, moveFeedUp, toggleFeed } from "@/app/admin/guides/actions";
+import Link from "next/link";
+import { deleteFeed, editFeed, moveFeedUp, toggleFeed } from "@/app/admin/guides/actions";
 import { Menu } from "@/components/Menu";
 import { Status } from "@/components/Status";
 
@@ -12,6 +13,7 @@ export type FeedRowData = {
   channelCount: number;
   programCount: number;
   dataUntil: Date | null;
+  shiftMinutes: number;
 };
 
 const LOW_MS = 6 * 3_600_000; // same threshold as the feed alert (src/lib/alerts.ts)
@@ -26,13 +28,25 @@ function ago(d: Date | null) {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
 }
 
+/** "+1 h", "−30 min", "+5 h 30 min". */
+export function shiftLabel(min: number) {
+  const a = Math.abs(min);
+  const h = Math.floor(a / 60);
+  const m = a % 60;
+  return `${min < 0 ? "−" : "+"}${h ? `${h} h` : ""}${h && m ? " " : ""}${m ? `${m} min` : ""}`;
+}
+
+// −12 h to +12 h in 15-minute steps (the server action allows the same range).
+const SHIFTS = Array.from({ length: 97 }, (_, i) => (i - 48) * 15);
+
 /** Guide feeds in priority order, one row each, with health and a ⋯ menu. Used for shared and per-source feeds. */
-export function FeedTable({ feeds }: { feeds: FeedRowData[] }) {
+export function FeedTable({ feeds, editing, page }: { feeds: FeedRowData[]; editing?: string; page: string }) {
   if (!feeds.length) return <p className="empty">No feeds yet.</p>;
   return (
     <div className="feed-list">
       {feeds.map((e, i) => (
-        <div key={e.id} className={`list-row feed-row${e.enabled ? "" : " off"}`}>
+        <div key={e.id}>
+        <div className={`list-row feed-row${e.enabled ? "" : " off"}`}>
           {!e.enabled ? (
             <Status tone="neutral" label="Disabled" iconOnly />
           ) : e.lastError ? (
@@ -50,6 +64,7 @@ export function FeedTable({ feeds }: { feeds: FeedRowData[] }) {
           <span className="spacer" />
           <span className="muted feed-stats">
             {e.channelCount.toLocaleString()} channels · {e.programCount.toLocaleString()} programmes · {ago(e.lastSyncAt)}
+            {e.shiftMinutes !== 0 && <> · <span title="Programme times are moved by this much">times {shiftLabel(e.shiftMinutes)}</span></>}
             {e.enabled && e.dataUntil && (() => {
               const left = e.dataUntil.getTime() - Date.now();
               const cls = left <= 0 ? "error" : left < LOW_MS ? "warn-text" : undefined;
@@ -64,6 +79,9 @@ export function FeedTable({ feeds }: { feeds: FeedRowData[] }) {
             })()}
           </span>
           <Menu label={`More actions for ${e.url ? e.name : "the provider guide"}`}>
+            <Link href={`${page}?feed=${e.id}#guide`} className="menu-item">
+              {e.url ? "Edit name and times" : "Edit times"}
+            </Link>
             {i > 0 && (
               <form action={moveFeedUp}>
                 <input type="hidden" name="id" value={e.id} />
@@ -83,6 +101,27 @@ export function FeedTable({ feeds }: { feeds: FeedRowData[] }) {
               </form>
             )}
           </Menu>
+        </div>
+        {editing === e.id && (
+          <form action={editFeed} className="inline feed-edit">
+            <input type="hidden" name="id" value={e.id} />
+            {e.url && (
+              <label>
+                Name <input name="name" defaultValue={e.name} maxLength={80} required />
+              </label>
+            )}
+            <label title="For a feed whose programmes start too early or too late: they all move by this much">
+              Move times by{" "}
+              <select name="shiftMinutes" defaultValue={String(e.shiftMinutes)}>
+                {SHIFTS.map((m) => (
+                  <option key={m} value={m}>{m === 0 ? "0 (as the feed says)" : shiftLabel(m)}</option>
+                ))}
+              </select>
+            </label>
+            <button type="submit">Save</button>
+            <Link href={`${page}#guide`} className="cancel-link">Cancel</Link>
+          </form>
+        )}
         </div>
       ))}
     </div>

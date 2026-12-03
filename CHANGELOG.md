@@ -4,6 +4,9 @@ What changed in each release. Updating: run the installer again (see the README)
 
 ## Unreleased
 
+- Guide feeds can be moved in time: ⋯ → Edit times on a feed (Admin → EPG, or a playlist's own feeds) shifts every programme by −12 h to +12 h in 15-minute steps, for feeds with the wrong time zone. Feeds you added can be renamed there too.
+- 24/7 channels without a guide get one made from their name ("US: 24/7 SEINFELD HD" shows "SEINFELD" all day) instead of "No information". Settings → Guide → "Channel name as the guide when there is none" (off by default) does the same for every channel without a guide. They stay under No guide on the matches page, so a real guide can still be picked.
+- ⋯ menus close when an item is chosen.
 - Security: the app sends basic security headers itself (no framing, no MIME sniffing, same-origin referrer), so the one-command install has them too. Keys named `__proto__`, `constructor` or `prototype` in a provider's channel list (or the iptv-org index) are ignored (stream-json advisory GHSA-mjw6-4jj6-33hc).
 - README: how the Xtream protocol works and what it means for passwords (a TV can see the provider's login in the redirect; passwords travel in URLs), and a new "How it's built and tested" section.
 

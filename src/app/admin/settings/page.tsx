@@ -99,6 +99,16 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </span>
             <input type="checkbox" className="switch" role="switch" name="logoLibrary" defaultChecked={guide.logoLibrary} aria-label="Fallback logos from the tv-logos library" />
           </label>
+          <label className="setting-row">
+            <span>
+              Channel name as the guide when there is none
+              <span className="sub">
+                Channels no guide feed has show their own name all day instead of &quot;No information&quot;. 24/7 channels always
+                get this.
+              </span>
+            </span>
+            <input type="checkbox" className="switch" role="switch" name="namedGuides" defaultChecked={guide.namedGuides} aria-label="Channel name as the guide when there is none" />
+          </label>
           <div className="setting-row stacked">
             <span>
               Ignore words

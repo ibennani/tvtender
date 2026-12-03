@@ -13,9 +13,9 @@ import { addFeed, refreshGuideNow } from "./actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { duration, GuideProgress } from "@/components/GuideProgress";
 
-export default async function GuidesPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
+export default async function GuidesPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string; feed?: string }> }) {
   await requireAdmin();
-  const { ok, error } = await searchParams;
+  const { ok, error, feed } = await searchParams;
   const status = guideStatus();
 
   const [shared, sources] = await Promise.all([
@@ -69,6 +69,7 @@ export default async function GuidesPage({ searchParams }: { searchParams: Promi
         )
       )}
       {ok === "epg" && <MessageBar tone="success">Feed added. Click Refresh now to load it.</MessageBar>}
+      {ok === "epgedit" && <MessageBar tone="success">Feed saved. A new time shift is applied at the next guide refresh (within a few minutes).</MessageBar>}
       {error === "epgurl" && <MessageBar tone="error">Enter a valid http(s) XMLTV URL.</MessageBar>}
 
       <h2>Matching per playlist</h2>
@@ -110,7 +111,7 @@ export default async function GuidesPage({ searchParams }: { searchParams: Promi
 
       <h2 id="guide">Shared feeds</h2>
       <div className="card">
-        <FeedTable feeds={shared} />
+        <FeedTable feeds={shared} editing={feed} page="/admin/guides" />
         <form action={addFeed} className="inline">
           <input name="name" placeholder="Name (optional)" maxLength={80} aria-label="Feed name" />
           <input name="url" type="url" required placeholder="XMLTV URL (.xml or .xml.gz)" aria-label="XMLTV URL" style={{ flex: 1, minWidth: 260 }} />

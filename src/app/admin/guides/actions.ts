@@ -55,6 +55,27 @@ export async function toggleFeed(formData: FormData) {
   revalidateFeed(epg.sourceId);
 }
 
+const MAX_SHIFT_MINUTES = 12 * 60; // the same range as the form (FeedTable)
+
+/** Renames a feed and sets its time shift. A new shift is applied on the next refresh, which this asks for. */
+export async function editFeed(formData: FormData) {
+  const admin = await requireAdmin();
+  const epg = await db.epgSource.findUniqueOrThrow({ where: { id: str(formData, "id") } });
+  const name = str(formData, "name").slice(0, 80) || epg.name;
+  const raw = Math.round(Number(str(formData, "shiftMinutes")) / 15) * 15;
+  const shiftMinutes = Number.isFinite(raw) ? Math.max(-MAX_SHIFT_MINUTES, Math.min(MAX_SHIFT_MINUTES, raw)) : 0;
+  await db.epgSource.update({ where: { id: epg.id }, data: { name: epg.url ? name : epg.name, shiftMinutes } });
+  if (shiftMinutes !== epg.shiftMinutes) {
+    // Every playlist using the feed: the next scheduler tick reloads its programmes with the new times.
+    await db.source.updateMany({
+      where: epg.sourceId ? { id: epg.sourceId } : { enabled: true },
+      data: { guideRequestedAt: new Date() },
+    });
+  }
+  await audit(admin.userId, "epg.edit", epg.sourceId ?? "shared", { id: epg.id, name, shiftMinutes });
+  redirect(`${feedPage(epg.sourceId)}?ok=epgedit#guide`);
+}
+
 /** Moves a feed up one place. Earlier feeds win when several have the same channel. */
 export async function moveFeedUp(formData: FormData) {
   const admin = await requireAdmin();

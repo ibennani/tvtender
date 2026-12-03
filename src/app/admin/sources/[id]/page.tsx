@@ -56,6 +56,7 @@ const NOTICES: Record<string, string> = {
   moved: "Player moved. Its username and password are unchanged; the app picks up the new channel list when it next reloads it, and channel numbers may change.",
   movedClaimed: "Playlist given to them and the player moved to it. Its username and password are unchanged; the app picks up the new channel list when it next reloads it, and channel numbers may change.",
   epg: "Guide feed added. Click Refresh guide now to load it.",
+  epgedit: "Feed saved. A new time shift is applied at the next guide refresh (within a few minutes).",
   guide: "Guide refresh started. It takes a few minutes; see progress under EPG."
 };
 
@@ -68,11 +69,11 @@ export default async function SourceDetail({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; ok?: string; fixes?: string; ids?: string }>;
+  searchParams: Promise<{ error?: string; ok?: string; fixes?: string; ids?: string; feed?: string }>;
 }) {
   await requireAdmin();
   const { id } = await params;
-  const { error, ok, fixes, ids } = await searchParams;
+  const { error, ok, fixes, ids, feed } = await searchParams;
 
   const source = await db.source.findUnique({
     where: { id },
@@ -419,7 +420,7 @@ export default async function SourceDetail({
             <SubmitButton className="secondary" pendingText="Starting…">Refresh guide now</SubmitButton>
           </form>
         </div>
-        <FeedTable feeds={source.epgSources} />
+        <FeedTable feeds={source.epgSources} editing={feed} page={`/admin/sources/${source.id}`} />
         <form action={addFeed} className="inline" style={{ marginTop: "8px" }}>
           <input type="hidden" name="sourceId" value={id} />
           <input name="name" placeholder="Name (optional)" maxLength={80} aria-label="Feed name" />

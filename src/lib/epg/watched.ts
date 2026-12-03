@@ -36,7 +36,7 @@ export async function watchedWithoutGuide(sourceId: string, visibleWhere: Prisma
   if (!plays.size) return 0;
   const missing = await db.channel.findMany({
     // epgMatchHow is null when nothing matched; "manual" means the admin chose (often "no guide"), "event" a built event guide.
-    where: { AND: [visibleWhere, { epgMatch: null }, { OR: [{ epgMatchHow: null }, { epgMatchHow: { notIn: ["manual", "event"] } }] }] },
+    where: { AND: [visibleWhere, { epgMatch: null }, { OR: [{ epgMatchHow: null }, { epgMatchHow: { notIn: ["manual", "event", "named"] } }] }] },
     select: { name: true, displayName: true },
   });
   return missing.filter((c) => plays.has(c.displayName ?? c.name)).length;

@@ -27,7 +27,14 @@ export function Menu({ label, children }: { label: string; children: React.React
       <summary className="icon-btn" aria-label={label} title={label}>
         <Ellipsis size={18} aria-hidden="true" />
       </summary>
-      <div className="menu-pop" role="menu">
+      {/* A chosen item closes the menu (links navigate in place, so it would otherwise stay open). */}
+      <div
+        className="menu-pop"
+        role="menu"
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest("a, button") && ref.current) ref.current.open = false;
+        }}
+      >
         {children}
       </div>
     </details>

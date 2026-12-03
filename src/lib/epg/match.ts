@@ -338,7 +338,7 @@ function channelKeys(c: ChannelForMatch): string[] {
   return keys.filter((k) => k.length >= 2 && !/^\d+$/.test(k));
 }
 
-export type MatchResult = { id: string; target: MatchTarget | null; how: MatchHow | "manual" | "event" | "separator" | null };
+export type MatchResult = { id: string; target: MatchTarget | null; how: MatchHow | "manual" | "event" | "named" | "separator" | null };
 
 /**
  * Matches one source's channels. Order: admin override, the provider's own id (case-insensitive),

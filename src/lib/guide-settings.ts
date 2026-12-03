@@ -13,6 +13,9 @@ export const envGuideDays = () => clampDays(Number(process.env.GUIDE_DAYS) || 3)
 export const envLogoLibrary = () => process.env.LOGO_LIBRARY !== "off";
 
 let daysOverride: number | null = null;
+let namedForAll = false;
+/** Settings → Guide: every channel without a guide gets one made from its name (used by the matcher). */
+export const namedGuidesForAll = () => namedForAll;
 /** Days of guide kept ahead (used by the guide refresh). */
 export const guideDays = () => daysOverride ?? envGuideDays();
 
@@ -24,6 +27,7 @@ export async function guideSettings() {
     guideDaysFromEnv: row?.guideDays == null,
     logoLibrary: row?.logoLibrary ?? envLogoLibrary(),
     logoLibraryFromEnv: row?.logoLibrary == null,
+    namedGuides: row?.namedGuides ?? false,
   };
 }
 
@@ -32,6 +36,7 @@ export async function loadGuideSettings() {
   const s = await guideSettings();
   setIgnoreWords(s.ignoreWords);
   daysOverride = s.guideDaysFromEnv ? null : s.guideDays;
+  namedForAll = s.namedGuides;
   setLibraryOverride(s.logoLibraryFromEnv ? null : s.logoLibrary);
   return s;
 }
