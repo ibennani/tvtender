@@ -815,6 +815,12 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.goto(`${B}/admin/guides`);
     const rows = await page.locator('a:has-text("Review matches")').count();
     expect(rows > 0, "no playlist rows on the EPG page");
+    // Coverage: where the guides come from, per playlist and for all of them.
+    const main = await page.locator("main").innerText();
+    expect(/All playlists: [\d,]+ of [\d,]+ visible channels have a guide \(\d+%\): [\d,]+ from the provider.s guide, [\d,]+ from other feeds/.test(main), `no coverage total: ${main.replace(/\s+/g, " ").slice(0, 400)}`);
+    await page.goto(`${B}/admin/sources/${alice}#guide`);
+    expect(/[1-9]\d* of \d+ visible channels have a guide \(\d+%\)\s*[1-9]\d* from the provider.s guide, \d+ from other feeds \(\d+%\) · 1 more shows its name or event/.test(await page.locator("#guide + .card").innerText()), `playlist coverage line: ${(await page.locator("#guide + .card").innerText()).split("\n")[0]}`);
+    await page.goto(`${B}/admin/guides`);
     await page.fill('input[aria-label="Feed name"]', "Test feed");
     await page.fill('input[aria-label="XMLTV URL"]', `${PROV}/xmltv.php`);
     await page.click('button:has-text("Add feed")');

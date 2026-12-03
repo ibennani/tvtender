@@ -10,7 +10,7 @@ import { describePlaylistUrl } from "@/lib/m3u";
 import { isSyncRunning } from "@/lib/sync";
 import { visibleChannelWhere } from "@/lib/player";
 import { WATCHED_DAYS, watchedWithoutGuide } from "@/lib/epg/watched";
-import { ArrowLeft, StickyNote } from "lucide-react";
+import { ArrowLeft, RefreshCw, StickyNote } from "lucide-react";
 import { Menu } from "@/components/Menu";
 import { MessageBar } from "@/components/MessageBar";
 import { PlayerLoginDetails } from "@/components/PlayerLoginDetails";
@@ -22,6 +22,7 @@ import { serviceStatus, timeAgo } from "@/lib/status";
 import { assignSource, deleteSource, syncSourceAction, testSourceAction, updateSource } from "../actions";
 import { AutoRefresh } from "../AutoRefresh";
 import { FeedTable } from "@/components/FeedTable";
+import { GuideCoverage, type GuideStats } from "@/components/GuideCoverage";
 import { RenameSourceForm } from "@/components/RenameSourceForm";
 import { addFeed, refreshGuideNow } from "@/app/admin/guides/actions";
 import { createPlayerLogin, deletePlayerLogin, movePlayerLogin, revokePlayerLogin } from "../player-actions";
@@ -56,7 +57,7 @@ const NOTICES: Record<string, string> = {
   unassigned: "The playlist is back in the unassigned pool.",
   moved: "Player moved. Its username and password are unchanged; the app picks up the new channel list when it next reloads it, and channel numbers may change.",
   movedClaimed: "Playlist given to them and the player moved to it. Its username and password are unchanged; the app picks up the new channel list when it next reloads it, and channel numbers may change.",
-  epg: "Guide feed added. Click Refresh guide now to load it.",
+  epg: "Guide feed added. Click the refresh button (↻) next to the guide count to load it.",
   epgedit: "Feed saved. A new time shift is applied at the next guide refresh (within a few minutes).",
   guide: "Guide refresh started. It takes a few minutes; see progress under EPG."
 };
@@ -122,7 +123,7 @@ export default async function SourceDetail({
       playlistShown = "(can't decrypt: APP_SECRET changed?)";
     }
   }
-  const guideStats = (guideLog?.stats ?? {}) as { visible?: number; matched?: number };
+  const guideStats = (guideLog?.stats ?? {}) as GuideStats;
   const watchedNoGuide = await watchedWithoutGuide(id, visibleChannelWhere(id));
   const st = serviceStatus(source, null);
   const { expiryDays } = await alertSettings();
@@ -405,11 +406,11 @@ export default async function SourceDetail({
 
       <h2 id="guide">Guide (EPG)</h2>
       <div className="card">
-        <div className="list-row" style={{ paddingTop: 0 }}>
+        <div className="list-row guide-head" style={{ paddingTop: 0 }}>
           <span>
             {guideLog?.status === "OK" && guideStats.visible != null ? (
               <>
-                <strong>{(guideStats.matched ?? 0).toLocaleString()}</strong> of {guideStats.visible.toLocaleString()} visible channels have a guide
+                <GuideCoverage stats={{ ...guideStats, visible: guideStats.visible }} stacked />
               </>
             ) : (
               <span className="muted">Not matched to a guide yet</span>
@@ -427,7 +428,10 @@ export default async function SourceDetail({
           <span className="spacer" />
           <form action={refreshGuideNow}>
             <input type="hidden" name="back" value={`/admin/sources/${id}?ok=guide#guide`} />
-            <SubmitButton className="secondary" pendingText="Starting…">Refresh guide now</SubmitButton>
+            <SubmitButton className="icon-btn" pendingText="" title="Refresh guide now">
+              <RefreshCw size={16} aria-hidden="true" />
+              <span className="sr-only">Refresh guide now</span>
+            </SubmitButton>
           </form>
         </div>
         <FeedTable feeds={source.epgSources} editing={feed} page={`/admin/sources/${source.id}`} />

@@ -291,6 +291,15 @@ details.menu { position: relative; display: inline-block; flex: none; }
 .feed-name { display: flex; flex-direction: column; min-width: 0; flex: 0 1 auto; line-height: 18px; }
 .feed-url { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-stats { font-size: 13px; white-space: nowrap; }
+.coverage-total { margin: 0 0 8px; font-size: 14px; }
+.guide-head { flex-wrap: nowrap; }
+/* Line break before the breakdown: the counts on their own smaller line under the total. */
+.coverage-detail { display: block; }
+.guide-head .coverage > .muted:not(:first-of-type) { font-size: 13px; }
+.guide-head > span:first-child { flex: 1 1 auto; min-width: 0; }
+.guide-head > a { white-space: nowrap; }
+.guide-head > .spacer { display: none; } /* the coverage text takes the free space, so the links sit by the refresh icon */
+@media (max-width: 640px) { .guide-head { flex-wrap: wrap; } }
 .feed-edit { margin: 4px 0 10px 30px; align-items: center; }
 .feed-edit label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .feed-list + form, .feed-list + .empty, .empty + form { margin-top: 8px; }

@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { GUIDE_PRESETS } from "@/lib/epg/presets";
 import { guideStatus } from "@/lib/epg/refresh";
 import { FeedTable } from "@/components/FeedTable";
+import { GuideCoverage, sumStats, type GuideStats } from "@/components/GuideCoverage";
 import { timeAgo } from "@/lib/status";
 import { AutoRefresh } from "../sources/AutoRefresh";
 import { addFeed, refreshGuideNow } from "./actions";
@@ -73,12 +74,21 @@ export default async function GuidesPage({ searchParams }: { searchParams: Promi
       {error === "epgurl" && <MessageBar tone="error">Enter a valid http(s) XMLTV URL.</MessageBar>}
 
       <h2>Matching per playlist</h2>
+      {(() => {
+        const ok = sources.map((s) => s.syncLogs[0]).filter((l) => l?.status === "OK").map((l) => (l!.stats ?? {}) as GuideStats).filter((s) => s.visible != null);
+        if (ok.length < 2) return null;
+        const all = sumStats(ok);
+        return (
+          <p className="coverage-total">
+            All playlists: <GuideCoverage stats={all} />
+          </p>
+        );
+      })()}
       <div className="card">
         {sources.length === 0 && <p className="empty">No playlists yet.</p>}
         {sources.map((s) => {
           const log = s.syncLogs[0];
-          const stats = (log?.stats ?? {}) as { visible?: number; matched?: number };
-          const matched = stats.matched ?? 0;
+          const stats = (log?.stats ?? {}) as GuideStats;
           return (
             <div key={s.id} className="list-row">
               {log?.status === "OK" && stats.visible != null ? (
@@ -91,10 +101,7 @@ export default async function GuidesPage({ searchParams }: { searchParams: Promi
               <Link href={`/admin/sources/${s.id}#guide`} className="row-name">{s.name}</Link>
               <span className="match-pct">
                 {log?.status === "OK" && stats.visible != null ? (
-                  <>
-                    <strong>{matched.toLocaleString()}</strong> of {stats.visible.toLocaleString()} visible channels{" "}
-                    <span className="muted">({Math.round((matched / Math.max(stats.visible, 1)) * 100)}%)</span>
-                  </>
+                  <GuideCoverage stats={{ ...stats, visible: stats.visible }} compact />
                 ) : log?.status === "ERROR" ? (
                   <span className="error">{log.message}</span>
                 ) : (

@@ -2,6 +2,11 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- Guide coverage: Admin → EPG and each playlist show how many visible channels have a guide and where the guides come from (the provider's own guide or other feeds, with the share), plus channels that show their name or event. Admin → EPG adds a total for all playlists. The breakdown appears after the next guide refresh.
+- Playlist page: the guide refresh is a ↻ button on the guide line.
+
 ## 0.6.0 (2026-12-03)
 
 - Guide feeds can be moved in time: ⋯ → Edit times on a feed (Admin → EPG, or a playlist's own feeds) shifts every programme by −12 h to +12 h in 15-minute steps, for feeds with the wrong time zone. Feeds you added can be renamed there too.

@@ -150,7 +150,11 @@ export async function rematchSource(sourceId: string) {
     byHow[v.epgMatchHow ?? "?"] = (byHow[v.epgMatchHow ?? "?"] ?? 0) + 1;
   }
   const matched = Object.values(byHow).reduce((a, b) => a + b, 0);
-  return { wanted, visible: real.length, matched, byHow, feedChannels: index.size };
+  // Coverage (see coverage.ts): where the guides come from. The provider's own feed has no URL.
+  const providerFeeds = new Set(feeds.filter((f) => !f.url).map((f) => f.id));
+  const fromProvider = real.filter((v) => v.epgMatch && v.epgMatchFeedId && providerFeeds.has(v.epgMatchFeedId)).length;
+  const built = real.filter((v) => !v.epgMatch && (v.epgMatchHow === "event" || v.epgMatchHow === "named")).length;
+  return { wanted, visible: real.length, matched, byHow, feedChannels: index.size, fromProvider, fromPublic: matched - fromProvider, built };
 }
 
 /** Replaces a feed's programmes with this download's, except for `keep` (channels it left out, see droppedInUse). */
@@ -266,7 +270,7 @@ export async function refreshGuides(): Promise<void> {
           data: {
             status: "OK",
             finishedAt: new Date(),
-            stats: { visible: r.visible, matched: r.matched, byHow: r.byHow, feedChannels: r.feedChannels, logos },
+            stats: { visible: r.visible, matched: r.matched, byHow: r.byHow, feedChannels: r.feedChannels, fromProvider: r.fromProvider, fromPublic: r.fromPublic, built: r.built, logos },
             message:
               `Guide matched for ${r.matched.toLocaleString()} of ${r.visible.toLocaleString()} visible channels` +
               (logos ? `; logos: ${logos.team.toLocaleString()} team, ${logos.library.toLocaleString()} from tv-logos, ${logos.org.toLocaleString()} from iptv-org, ${logos.guide.toLocaleString()} from guide feeds` : ""),
