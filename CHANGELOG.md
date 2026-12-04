@@ -2,6 +2,10 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- Player details show the Android version the video player reports when an app sends a made-up one for its channel list (iMPlayer always claims "Android 12; Pixel 5").
+
 ## 0.8.2 (2026-12-04)
 
 - EPG: each playlist's row keeps the total and "Review matches" on one line, with where the guides come from on the line below (long numbers no longer push the link down).

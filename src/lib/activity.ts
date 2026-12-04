@@ -117,9 +117,11 @@ export function appName(userAgent: string | null | undefined): string | null {
   return u.split(/[\s/;(]/)[0].slice(0, 40) || null;
 }
 
-/** Device hint from a User-Agent, e.g. "Android 14; Chromecast". */
+/** Device hint from a User-Agent, e.g. "Android 14; Chromecast". Callers try the video player's UA first:
+ *  some apps send a made-up one for the channel list (iMPlayer always says "Android 12; Pixel 5"), while
+ *  their player reports the real Android version, sometimes as "(Linux;Android 17)" with no space. */
 export function deviceHint(userAgent: string | null | undefined): string | null {
-  const m = /\((?:Linux; (?:U; )?)?(Android [\d.]+)[^;)]*(?:; ([^;)]+?)(?: Build\/[^;)]*)?)?\)/.exec(userAgent ?? "");
+  const m = /\((?:Linux; ?(?:U; )?)?(Android [\d.]+)[^;)]*(?:; ([^;)]+?)(?: Build\/[^;)]*)?)?\)/.exec(userAgent ?? "");
   if (!m) return null;
   return [m[1], m[2]].filter(Boolean).join(" · ");
 }
