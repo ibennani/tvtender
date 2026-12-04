@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.8.2 (2026-12-04)
 
 - EPG: each playlist's row keeps the total and "Review matches" on one line, with where the guides come from on the line below (long numbers no longer push the link down).
 - People: "+ New player" is a link that opens the add form, like Account; the "+ New playlist" link left the card (add playlists on Playlists).
