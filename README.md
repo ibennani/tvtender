@@ -55,10 +55,10 @@ folder, copy `.env.example` to `.env`, fill in the two secrets, `chmod 600 .env`
 
 ### First steps in the app
 
-1. **Admin → People**: add the people who will watch. "Managed" people need only a name and never use the
-   website; you run everything for them.
-2. In the person's card, **+ Add a playlist**: choose **Xtream Codes** or **M3U playlist**. The login is
-   tested and the first channel sync starts (large providers take a minute or two).
+1. **Admin → People**, **+ Add a person**: add the people who will watch. "Managed" people need only a name
+   and never use the website; you run everything for them.
+2. **Admin → Playlists**, **+ Add playlist**: choose **Xtream Codes** or **M3U playlist** and who it
+   **Belongs to**. The login is tested and the first channel sync starts (large providers take a minute or two).
    - An M3U link of the form `get.php?username=…&password=…` is added as Xtream Codes when that login works,
      which also gives catch-up and the provider's guide.
    - Some providers block M3U downloads (an error such as HTTP 884): add those as Xtream Codes.
