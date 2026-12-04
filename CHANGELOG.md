@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.8.1 (2026-12-04)
 
 - A playlist's page is split into tabs: Overview, Players, Categories, Guide, Logos and Settings, with counts on the tabs (players, visible categories, guide coverage). The name, status, Sync and Test buttons sit above the tabs on every one, and syncing or testing keeps you on the tab you're on. Overview keeps the numbers, connection, guide feeds and a short list of the playlist's players; editing and deleting moved to Settings.
 
