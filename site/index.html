@@ -77,6 +77,7 @@
   .gallery figcaption strong { color: var(--text); }
   .r-people { aspect-ratio: 1280 / 820; } .r-alerts { aspect-ratio: 1280 / 400; }
   .r-refresh { aspect-ratio: 1280 / 320; } .r-settings { aspect-ratio: 1280 / 700; }
+  .gallery .wide { grid-column: 1 / -1; } .r-playlist { aspect-ratio: 1280 / 700; }
 
   /* how it works */
   .flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: 12px; margin-bottom: 24px; }
@@ -249,6 +250,10 @@
       <h2>A quiet admin, not a control room</h2>
       <p class="sub">Plain-language pages that tell you what's wrong and what to do about it.</p>
       <div class="gallery">
+        <figure class="wide">
+          <div class="shot r-playlist"><img src="img/playlist.png" alt="A playlist's Categories tab: tabs for overview, players, categories, guide, logos and settings, country groups, and a button to stop importing hidden categories" loading="lazy" width="1280" height="900"></div>
+          <figcaption><strong>Playlists.</strong> Everything about one subscription in tabs: players, categories, guide matches, logos and settings. Here, hidden categories are one click from not being imported at all.</figcaption>
+        </figure>
         <figure>
           <div class="shot r-people"><img src="img/people.png" alt="People page: a person's playlist and two TV players with their server, username and password" loading="lazy" width="1280" height="1304"></div>
           <figcaption><strong>People.</strong> Each TV's login on one card, ready to type into the TV app.</figcaption>
