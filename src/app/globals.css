@@ -305,6 +305,7 @@ details.menu { position: relative; display: inline-block; flex: none; }
 .feed-list + form, .feed-list + .empty, .empty + form { margin-top: 8px; }
 form.presets { margin-top: 8px; }
 .match-pct { font-size: 13px; }
+.match-detail { flex: 1 1 100%; margin: -6px 0 0 22px; font-size: 13px; color: var(--muted); }
 @media (max-width: 640px) { .feed-row { flex-wrap: wrap; } .feed-stats { white-space: normal; } }
 
 /* Stat strip (playlist page) */

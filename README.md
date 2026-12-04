@@ -65,7 +65,7 @@ folder, copy `.env.example` to `.env`, fill in the two secrets, `chmod 600 .env`
 3. On the playlist's **Categories** tab, choose categories and hide everything they don't watch.
 4. **Admin → EPG**: add free guide feeds from the presets if the provider's guide is incomplete. After the
    refresh, the playlist's **Guide** tab lists channels still without a guide.
-5. Back in the person's card, **+ Add a player** for each TV. In the TV app choose **Xtream Codes**
+5. Back in the person's card, **+ New player** for each TV. In the TV app choose **Xtream Codes**
    (Smarters: "Login with Xtream Codes API") and enter the server address, username and password shown.
 
 The provider's connection limit still applies across every player using that playlist.

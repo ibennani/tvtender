@@ -369,9 +369,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   await step("Add two players on the same playlist (the first takes it from the pool)", async () => {
     for (const name of ["Living room", "Bedroom"]) {
       const c = card("Mom");
+      await c.locator('button:has-text("+ New player")').click();
       await c.locator('input[name="name"][aria-label="Player name"]').fill(name);
-      await c.locator('form:has(button:has-text("+ Add a player")) select[name="sourceId"]').selectOption({ label: name === "Living room" ? "Alice provider (unassigned)" : "Alice provider" });
-      await Promise.all([page.waitForURL(name === "Living room" ? /ok=tvClaimed/ : /ok=tv&/), c.locator('button:has-text("+ Add a player")').click()]);
+      await c.locator('form:has(button:has-text("Add player")) select[name="sourceId"]').selectOption({ label: name === "Living room" ? "Alice provider (unassigned)" : "Alice provider" });
+      await Promise.all([page.waitForURL(name === "Living room" ? /ok=tvClaimed/ : /ok=tv&/), c.locator('button:has-text("Add player")').click()]);
       await until(async () => (await playerRow("Mom", name).count()) === 1, `no ${name} row`);
     }
     await until(async () => (await card("Mom").locator("a", { hasText: /^Alice provider$/ }).count()) === 1, "Alice not in Mom's card");
@@ -879,6 +880,11 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.goto(`${B}/admin/guides`);
     const rows = await page.locator('a:has-text("Review matches")').count();
     expect(rows > 0, "no playlist rows on the EPG page");
+    // Each row: total and Review matches on one line, where the guides come from on the line below.
+    const row = page.locator(".card .list-row", { has: page.locator(".match-detail") }).first();
+    const [nameBox, linkBox, detailBox] = await Promise.all([".row-name", 'a:has-text("Review matches")', ".match-detail"].map((s) => row.locator(s).boundingBox()));
+    expect(Math.abs(nameBox.y - linkBox.y) < 8 && detailBox.y > nameBox.y + 10, `row layout: name ${nameBox.y}, link ${linkBox.y}, detail ${detailBox.y}`);
+    expect(/from the provider.s guide/.test(await row.locator(".match-detail").innerText()), "no breakdown under the total");
     // Coverage: where the guides come from, per playlist and for all of them.
     const main = await page.locator("main").innerText();
     expect(/All playlists: [\d,]+ of [\d,]+ visible channels have a guide \(\d+%\): [\d,]+ from the provider.s guide, [\d,]+ from other feeds/.test(main), `no coverage total: ${main.replace(/\s+/g, " ").slice(0, 400)}`);
@@ -991,12 +997,15 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await f.locator('input[name="password"]').fill("kidpassword1");
     await Promise.all([page.waitForURL(/ok=created/), f.locator('button:has-text("Add person")').click()]);
     const c = card("Kid");
+    await c.locator('button:has-text("+ New player")').click();
     await c.locator('input[aria-label="Player name"]').fill("Phone");
-    await c.locator('form:has(button:has-text("+ Add a player")) select[name="sourceId"]').selectOption({ label: "Local plain (unassigned)" });
-    await Promise.all([page.waitForURL(/ok=tvClaimed/), card("Kid").locator('button:has-text("+ Add a player")').click()]);
-    // + New playlist opens the Add playlist form with Kid preselected.
-    await card("Kid").locator('a:has-text("+ New playlist")').click();
-    await page.waitForURL(/owner=/);
+    await c.locator('form:has(button:has-text("Add player")) select[name="sourceId"]').selectOption({ label: "Local plain (unassigned)" });
+    await Promise.all([page.waitForURL(/ok=tvClaimed/), card("Kid").locator('button:has-text("Add player")').click()]);
+    // The People card has no "+ New playlist" any more (playlists are added on Playlists)…
+    expect((await card("Kid").locator('a:has-text("+ New playlist")').count()) === 0, "+ New playlist still on the People card");
+    // …and Playlists' Add form still takes ?owner= (the "No playlists to use: add one" link) with Kid preselected.
+    const kidId = await card("Kid").getAttribute("id");
+    await page.goto(`${B}/admin/sources?add=1&owner=${(kidId ?? "").replace(/^user-/, "")}#add-source`);
     const sel = await page.locator('#add-source-form select[name="ownerUserId"]').evaluate((s) => s.options[s.selectedIndex].text);
     expect(sel.startsWith("Kid"), `Belongs to shows ${sel}`);
     return "ok";
@@ -1080,9 +1089,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     // A new TV on Carol sees Carol's own ids.
     await page.goto(`${B}/admin/users`);
     const c = card("Mom");
+    await c.locator('button:has-text("+ New player")').click();
     await c.locator('input[name="name"][aria-label="Player name"]').fill("Spare");
-    await c.locator('form:has(button:has-text("+ Add a player")) select[name="sourceId"]').selectOption({ label: "Carol provider (unassigned)" });
-    await Promise.all([page.waitForURL(/ok=tvClaimed/), c.locator('button:has-text("+ Add a player")').click()]);
+    await c.locator('form:has(button:has-text("Add player")) select[name="sourceId"]').selectOption({ label: "Carol provider (unassigned)" });
+    await Promise.all([page.waitForURL(/ok=tvClaimed/), c.locator('button:has-text("Add player")').click()]);
     const row = playerRow("Mom", "Spare");
     await row.locator('button[aria-label^="Login and details"]').click();
     const inputs = row.locator("input[readonly]");

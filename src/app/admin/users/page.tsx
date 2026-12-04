@@ -290,10 +290,6 @@ export default async function PeoplePage({
               {/* Playlists */}
               <div className="section-head list-row">
                 <h3>Playlists <span className="count">{u.sources.length}</span></h3>
-                <span className="spacer" />
-                <Link href={`/admin/sources?add=1&owner=${u.id}#add-source`} className="text-toggle" aria-label={`Add a new playlist for ${label}`}>
-                  + New playlist
-                </Link>
               </div>
               {u.sources.map((s) => {
                 const st = serviceStatus(s, null);
@@ -339,12 +335,20 @@ export default async function PeoplePage({
                 );
               })}
 
-              {/* Players */}
-              <div className="section-head list-row">
-                <h3>Players <span className="count">{u.playerLogins.length}</span></h3>
-                <span className="spacer" />
-                {playerOptions.length > 0 ? (
-                  <form action={createPlayerLogin} className="row-form">
+              {/* Players; "+ New player" folds out the add form, like Account */}
+              {playerOptions.length > 0 ? (
+                <RowDisclosure
+                  className="section-head"
+                  toggleText="+ New player"
+                  toggleLabel={`Add a player for ${label}`}
+                  head={
+                    <>
+                      <h3>Players <span className="count">{u.playerLogins.length}</span></h3>
+                      <span className="spacer" />
+                    </>
+                  }
+                >
+                  <form action={createPlayerLogin} className="row-form new-player-form">
                     <input type="hidden" name="back" value="users" />
                     <input type="hidden" name="userId" value={u.id} />
                     <input name="name" placeholder="e.g. Living room TV" maxLength={60} aria-label="Player name" />
@@ -360,14 +364,18 @@ export default async function PeoplePage({
                         })}
                       </select>
                     )}
-                    <SubmitButton className="secondary" pendingText="Adding…">+ Add a player</SubmitButton>
+                    <SubmitButton className="secondary" pendingText="Adding…">Add player</SubmitButton>
                   </form>
-                ) : (
+                </RowDisclosure>
+              ) : (
+                <div className="section-head list-row">
+                  <h3>Players <span className="count">{u.playerLogins.length}</span></h3>
+                  <span className="spacer" />
                   <span className="muted" style={{ fontSize: "12px" }}>
                     No playlists to use: <Link href={`/admin/sources?add=1&owner=${u.id}#add-source`}>add one</Link> first.
                   </span>
-                )}
-              </div>
+                </div>
+              )}
               {u.playerLogins.map((l) => {
                 const seen = l.lastUsedAt ? now - l.lastUsedAt.getTime() : null;
                 const online = seen != null && seen < ONLINE_MS;

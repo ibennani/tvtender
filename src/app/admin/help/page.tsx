@@ -68,8 +68,8 @@ export default async function HelpPage() {
             type a name next to <em>Watches TV only</em>.
           </li>
           <li>
-            <strong>Add a player for each TV.</strong> In their card, type a name like &quot;Living room&quot; next to{" "}
-            <em>Players</em>, pick the playlist and click <em>+ Add a player</em>. A playlist picked from{" "}
+            <strong>Add a player for each TV.</strong> In their card, click <em>+ New player</em> next to{" "}
+            <em>Players</em>, type a name like &quot;Living room&quot;, pick the playlist and click <em>Add player</em>. A playlist picked from{" "}
             <em>Unassigned</em> becomes theirs. The server, username and password show right away.
           </li>
           <li>
@@ -116,7 +116,7 @@ export default async function HelpPage() {
         </Task>
         <Task title="Add another TV for the same person">
           <p>
-            In their card, <em>+ Add a player</em> with a new name and pick its playlist. Give each TV its own player, so you
+            In their card, click <em>+ New player</em>, give it a new name and pick its playlist. Give each TV its own player, so you
             can see and revoke them separately. People warns when a playlist has more players than the provider allows
             streams at once.
           </p>

@@ -74,7 +74,7 @@ export default async function AdminHome() {
   const steps = [
     { done: playlists.length > 0, text: <>Add a <strong>playlist</strong> (the provider subscription) on <Link href="/admin/sources">Playlists</Link></> },
     { done: people.some((p) => p.role !== "ADMIN"), text: <>Add a <strong>person</strong> on <Link href="/admin/users">People</Link></> },
-    { done: people.some((p) => p.playerLogins.length > 0), text: <>Add a <strong>player</strong> for each of their TVs and pick its playlist (&quot;+ Add a player&quot; in their card)</> },
+    { done: people.some((p) => p.playerLogins.length > 0), text: <>Add a <strong>player</strong> for each of their TVs and pick its playlist (&quot;+ New player&quot; in their card)</> },
     { done: people.some((p) => p.playerLogins.some((l) => l.lastUsedAt)), text: <>Type the player&apos;s server, username and password into the TV app</> },
   ];
   const setupDone = steps[steps.length - 1].done;

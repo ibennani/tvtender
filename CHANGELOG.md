@@ -2,6 +2,11 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- EPG: each playlist's row keeps the total and "Review matches" on one line, with where the guides come from on the line below (long numbers no longer push the link down).
+- People: "+ New player" is a link that opens the add form, like Account; the "+ New playlist" link left the card (add playlists on Playlists).
+
 ## 0.8.1 (2026-12-04)
 
 - A playlist's page is split into tabs: Overview, Players, Categories, Guide, Logos and Settings, with counts on the tabs (players, visible categories, guide coverage). The name, status, Sync and Test buttons sit above the tabs on every one, and syncing or testing keeps you on the tab you're on. Overview keeps the numbers, connection, guide feeds and a short list of the playlist's players; editing and deleting moved to Settings.

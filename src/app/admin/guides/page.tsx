@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { GUIDE_PRESETS } from "@/lib/epg/presets";
 import { guideStatus } from "@/lib/epg/refresh";
 import { FeedTable } from "@/components/FeedTable";
-import { GuideCoverage, sumStats, type GuideStats } from "@/components/GuideCoverage";
+import { GuideCoverage, hasBreakdown, sumStats, type GuideStats } from "@/components/GuideCoverage";
 import { timeAgo } from "@/lib/status";
 import { AutoRefresh } from "../sources/AutoRefresh";
 import { addFeed, refreshGuideNow } from "./actions";
@@ -99,18 +99,19 @@ export default async function GuidesPage({ searchParams }: { searchParams: Promi
                 <Status tone="neutral" label="Not matched yet" iconOnly />
               )}
               <Link href={`/admin/sources/${s.id}#guide`} className="row-name">{s.name}</Link>
-              <span className="match-pct">
-                {log?.status === "OK" && stats.visible != null ? (
-                  <GuideCoverage stats={{ ...stats, visible: stats.visible }} compact />
-                ) : log?.status === "ERROR" ? (
-                  <span className="error">{log.message}</span>
-                ) : (
-                  <span className="muted">not matched yet</span>
-                )}
-              </span>
+              {log?.status === "OK" && stats.visible != null ? (
+                <span className="match-pct"><GuideCoverage stats={{ ...stats, visible: stats.visible }} compact part="total" /></span>
+              ) : log?.status !== "ERROR" ? (
+                <span className="match-pct muted">not matched yet</span>
+              ) : null}
               {s.guideRequestedAt && <Status tone="info" icon={Clock} label="Update queued" title="Players get the new guide within about 15 minutes" />}
               <span className="spacer" />
               <Link href={`/admin/sources/${s.id}/guide`} style={{ fontSize: "13px" }}>Review matches →</Link>
+              {log?.status === "OK" && stats.visible != null && hasBreakdown(stats) ? (
+                <span className="match-detail"><GuideCoverage stats={{ ...stats, visible: stats.visible }} part="detail" /></span>
+              ) : log?.status === "ERROR" ? (
+                <span className="match-detail error">{log.message}</span>
+              ) : null}
             </div>
           );
         })}

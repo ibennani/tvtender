@@ -24,9 +24,30 @@ export function sumStats(list: GuideStats[]): GuideStats & { visible: number; ma
 }
 
 /** "7 of 9 visible channels have a guide (78%): 5 from the provider's guide, 2 from other feeds · 1 shows its name". */
-export function GuideCoverage({ stats, compact = false, stacked = false }: { stats: GuideStats & { visible: number }; compact?: boolean; stacked?: boolean }) {
+/** True when there's a "where the guides come from" part to show. */
+export const hasBreakdown = (s: GuideStats) => (s.fromProvider != null && (s.matched ?? 0) > 0) || !!s.built;
+
+/** part="total" shows only "7 of 9 have a guide (78%)"; part="detail" only where they come from (null if
+ *  there's nothing to break down), for layouts that put the two on separate lines. */
+export function GuideCoverage({ stats, compact = false, stacked = false, part }: { stats: GuideStats & { visible: number }; compact?: boolean; stacked?: boolean; part?: "total" | "detail" }) {
   const matched = stats.matched ?? 0;
   const split = stats.fromProvider != null && matched > 0;
+  if (part === "total") {
+    return (
+      <span className="coverage">
+        <strong>{n(matched)}</strong> of {n(stats.visible)} {compact ? "" : "visible channels "}have a guide{" "}
+        <span className="muted">({pct(matched, stats.visible)})</span>
+      </span>
+    );
+  }
+  if (part === "detail") {
+    return (
+      <span className="coverage">
+        {split && `${n(stats.fromProvider!)} from the provider's guide, ${n(stats.fromPublic ?? 0)} from other feeds (${pct(stats.fromPublic ?? 0, matched)})`}
+        {!!stats.built && `${split ? " · " : ""}${n(stats.built)} more show${stats.built === 1 ? "s" : ""} ${stats.built === 1 ? "its" : "their"} name or event`}
+      </span>
+    );
+  }
   return (
     <span className="coverage">
       <strong>{n(matched)}</strong> of {n(stats.visible)} {compact ? "" : "visible channels "}have a guide{" "}
