@@ -101,6 +101,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   // A player's whole row (header line + its details), by player name.
   const playerRow = (who, name) =>
     card(who).locator(".player-row", { has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) });
+  // "+ Add a person" at the top opens the add forms (open already when nobody but the admin exists).
+  const openAddPerson = async () => {
+    if (!(await page.locator("#add-person").isVisible())) await page.locator('button:has-text("+ Add a person")').click();
+  };
   // Open a row's ⋯ menu.
   const openMenu = (row) => row.locator("details.menu > summary").first().click();
 
@@ -359,6 +363,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   // ---------- People ----------
   await step("Add managed person Mom", async () => {
     await page.goto(`${B}/admin/users`);
+    await openAddPerson();
     const f = page.locator("form", { has: page.locator('button:has-text("Add person")') }).first();
     await f.locator('input[name="name"]').fill("Mom");
     await Promise.all([page.waitForURL(/ok=createdManaged/), f.locator('button:has-text("Add person")').click()]);
@@ -847,8 +852,13 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   });
   await step("Activity details on People: last channel and app", async () => {
     await page.goto(`${B}/admin/users`);
-    expect((await card("Mom").innerText()).includes("last watched NHL Network"), "last channel not shown");
-    return "last watched NHL Network";
+    const mom = (await card("Mom").innerText()).replace(/\s+/g, " ");
+    expect(/(last on|on) NHL Network/.test(mom), `last channel not shown: ${mom.slice(0, 300)}`);
+    // The line under the name counts the TVs that are on; the page sums everyone up.
+    expect(/\d of 2 TVs on/.test(await card("Mom").locator(".person-status").innerText()), "no TVs-on line under Mom");
+    expect(/\d+ people · \d+ of \d+ TVs on now/.test(await page.locator(".people-summary").innerText()), "no People summary");
+    await shot("05f-people-activity");
+    return "NHL Network, TVs-on line, summary";
   });
   await step("Old Activity link redirects to People", async () => {
     await page.goto(`${B}/admin/activity`);
@@ -991,6 +1001,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   // ---------- A person who signs in ----------
   await step("Add a person who can sign in, give them a playlist and a player", async () => {
     await page.goto(`${B}/admin/users`);
+    await openAddPerson();
     const f = page.locator("form", { has: page.locator('select[name="role"]') });
     await f.locator('input[name="email"]').fill("kid@test.local");
     await f.locator('input[name="name"]').fill("Kid");

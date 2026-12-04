@@ -115,13 +115,15 @@ export default async function PeoplePage({
         .filter((sec) => sec.users.length > 0 || sec.key !== "none")
     : [{ key: "all", name: "", users }];
   const tabCount = (key: string) => (key ? allUsers.filter((u) => groupOf(u) === key).length : allUsers.length);
+  const isOn = (l: { lastUsedAt: Date | null }) => l.lastUsedAt != null && now - l.lastUsedAt.getTime() < ONLINE_MS;
+  const isIdle = (l: { idleAlerts: boolean; lastUsedAt: Date | null }) => l.idleAlerts && l.lastUsedAt != null && now - l.lastUsedAt.getTime() > idleDays * 86_400_000;
   const summary = (list: typeof users) => {
     const players = list.flatMap((u) => u.playerLogins);
-    const idle = players.filter((l) => l.idleAlerts && l.lastUsedAt && now - l.lastUsedAt.getTime() > idleDays * 86_400_000).length;
+    const idle = players.filter(isIdle).length;
     return [
       `${list.length} ${list.length === 1 ? "person" : "people"}`,
-      `${players.length} player${players.length === 1 ? "" : "s"}`,
-      idle ? `${idle} not seen for ${idleDays}+ days` : "",
+      players.length ? `${players.filter(isOn).length} of ${players.length} TV${players.length === 1 ? "" : "s"} on now` : "no TVs yet",
+      idle ? `${idle} TV${idle === 1 ? "" : "s"} not seen for ${idleDays}+ days` : "",
     ]
       .filter(Boolean)
       .join(" · ");
@@ -130,23 +132,71 @@ export default async function PeoplePage({
 
   return (
     <>
-      <div className="page-head">
-        <h1>People</h1>
-        {groups.length > 0 && (
-          <nav className="tabs" aria-label="Show a group">
-            {[{ key: "", name: "All" }, ...groups.map((g) => ({ key: g.id, name: g.name })), { key: "none", name: "No group" }].map((t) => (
-              <Link
-                key={t.key || "all"}
-                href={t.key ? `/admin/users?group=${t.key}` : "/admin/users"}
-                className={active === t.key ? "active" : undefined}
-                aria-current={active === t.key ? "page" : undefined}
-              >
-                {t.name} <span className="n">{tabCount(t.key)}</span>
-              </Link>
-            ))}
-          </nav>
-        )}
-      </div>
+      <RowDisclosure
+        className="people-head"
+        toggleText="+ Add a person"
+        toggleLabel="Add a person"
+        defaultOpen={allUsers.length <= 1 || ["email", "name", "password", "exists"].includes(error ?? "")}
+        head={
+          <>
+            <h1>People</h1>
+            {groups.length > 0 && (
+              <nav className="tabs" aria-label="Show a group">
+                {[{ key: "", name: "All" }, ...groups.map((g) => ({ key: g.id, name: g.name })), { key: "none", name: "No group" }].map((t) => (
+                  <Link
+                    key={t.key || "all"}
+                    href={t.key ? `/admin/users?group=${t.key}` : "/admin/users"}
+                    className={active === t.key ? "active" : undefined}
+                    aria-current={active === t.key ? "page" : undefined}
+                  >
+                    {t.name} <span className="n">{tabCount(t.key)}</span>
+                  </Link>
+                ))}
+              </nav>
+            )}
+            <span className="spacer" />
+          </>
+        }
+      >
+        <div className="card add-person" id="add-person">
+          <form action={createManagedUser} className="row-form">
+            <span className="add-kind" title="You run their playlists and players; they never sign in. You can give them a website login later under Account.">
+              Watches TV only
+            </span>
+            <input name="name" required maxLength={100} placeholder="Name, e.g. Mom" aria-label="Name" />
+            <input name="email" type="email" placeholder="Email (optional)" aria-label="Email (optional)" />
+            {groups.length > 0 && (
+              <select key={active} name="groupId" defaultValue={active === "none" ? "" : active} aria-label="Group">
+                {groupOptions.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            )}
+            <SubmitButton pendingText="Adding…">Add person</SubmitButton>
+          </form>
+          <form action={createUser} className="row-form">
+            <span className="add-kind" title="Signs in to this website. A default profile is created automatically.">Can sign in</span>
+            <input name="email" type="email" required placeholder="Email" aria-label="Email" />
+            <input name="name" placeholder="Name" aria-label="Name" />
+            <input name="password" type="password" minLength={10} required autoComplete="new-password" placeholder="Password (10+)" aria-label="Password" />
+            <select name="role" defaultValue="USER" aria-label="Role">
+              <option value="USER">User</option>
+              <option value="ADMIN">Admin</option>
+            </select>
+            {groups.length > 0 && (
+              <select key={active} name="groupId" defaultValue={active === "none" ? "" : active} aria-label="Group">
+                {groupOptions.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            )}
+            <SubmitButton pendingText="Adding…">Add person</SubmitButton>
+          </form>
+          <p className="muted" style={{ fontSize: "12px", margin: 0 }}>
+            Most people only watch TV: you manage their playlists and players. You can give them a website login later under Account.
+          </p>
+        </div>
+      </RowDisclosure>
       {error && ERRORS[error] && <MessageBar tone="error">{ERRORS[error]}</MessageBar>}
       {ok && NOTICES[ok] && (
         <MessageBar tone="success">
@@ -156,10 +206,7 @@ export default async function PeoplePage({
           {tvIdsNote(ids) && ` ${tvIdsNote(ids)}`}
         </MessageBar>
       )}
-      <p className="muted" style={{ fontSize: "13px", marginTop: 0 }}>
-        Each person&apos;s playlists (subscriptions) and players (TV app logins). A player&apos;s playlist dropdown switches it
-        without changing its login on the device.
-      </p>
+      {!groups.length && allUsers.length > 0 && <p className="people-summary">{summary(allUsers)}</p>}
 
       {sections.map((sec) => (
       <section key={sec.key} className="people-group" aria-label={sec.name || undefined}>
@@ -191,10 +238,15 @@ export default async function PeoplePage({
                 toggleLabel={`Account settings for ${label}`}
                 head={
                   <>
-                    <h2>{label}</h2>
-                    {u.name && u.email && <span className="muted" style={small}>{u.email}</span>}
-                    {u.role === "ADMIN" && <span className="badge admin">admin</span>}
-                    {u.disabled && <Status tone="neutral" icon={CirclePause} label="Disabled" />}
+                    <div className="person-name">
+                      <div className="person-title">
+                        <h2>{label}</h2>
+                        {u.name && u.email && <span className="muted" style={small}>{u.email}</span>}
+                        {u.role === "ADMIN" && <span className="badge admin">admin</span>}
+                        {u.disabled && <Status tone="neutral" icon={CirclePause} label="Disabled" />}
+                      </div>
+                      <PersonStatus players={u.playerLogins} isOn={isOn} isIdle={isIdle} idleDays={idleDays} />
+                    </div>
                     {groups.length > 0 && (
                       <form action={setUserGroup} className="row-form group-pick">
                         <input type="hidden" name="userId" value={u.id} />
@@ -396,8 +448,14 @@ export default async function PeoplePage({
                         <Dot tone={tone} hollow={seen == null} label={dotLabel} />
                         <strong className="row-name">{l.name}</strong>
                         <span className="muted" style={small}>
-                          {l.username} · {seen == null ? "never connected" : online ? "online now" : `seen ${timeAgo(l.lastUsedAt!)}`}
-                          {l.lastChannel && ` · last watched ${l.lastChannel}`}
+                          {app && `${app} · `}
+                          {seen == null
+                            ? `never connected · login ${l.username}`
+                            : online
+                              ? l.lastChannel && l.lastPlayAt
+                                ? <>on <b>{l.lastChannel}</b>, started {timeAgo(l.lastPlayAt)}</>
+                                : "online now"
+                              : <>{idle ? <span className="tone-warning">not seen for {timeAgo(l.lastUsedAt!).replace(" ago", "")}</span> : `seen ${timeAgo(l.lastUsedAt!)}`}{l.lastChannel && <> · last on <b>{l.lastChannel}</b></>}</>}
                           {!l.idleAlerts && " · spare (no idle alerts)"}
                         </span>
                         <span className="spacer" />
@@ -490,46 +548,36 @@ export default async function PeoplePage({
       </section>
       ))}
 
-      <h2>Add a person</h2>
-      <div className="card add-person">
-        <form action={createManagedUser} className="row-form">
-          <span className="add-kind" title="You run their playlists and players; they never sign in. You can give them a website login later under Account.">
-            Watches TV only
-          </span>
-          <input name="name" required maxLength={100} placeholder="Name, e.g. Mom" aria-label="Name" />
-          <input name="email" type="email" placeholder="Email (optional)" aria-label="Email (optional)" />
-          {groups.length > 0 && (
-            <select key={active} name="groupId" defaultValue={active === "none" ? "" : active} aria-label="Group">
-              {groupOptions.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-          )}
-          <SubmitButton pendingText="Adding…">Add person</SubmitButton>
-        </form>
-        <form action={createUser} className="row-form">
-          <span className="add-kind" title="Signs in to this website. A default profile is created automatically.">Can sign in</span>
-          <input name="email" type="email" required placeholder="Email" aria-label="Email" />
-          <input name="name" placeholder="Name" aria-label="Name" />
-          <input name="password" type="password" minLength={10} required autoComplete="new-password" placeholder="Password (10+)" aria-label="Password" />
-          <select name="role" defaultValue="USER" aria-label="Role">
-            <option value="USER">User</option>
-            <option value="ADMIN">Admin</option>
-          </select>
-          {groups.length > 0 && (
-            <select key={active} name="groupId" defaultValue={active === "none" ? "" : active} aria-label="Group">
-              {groupOptions.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-          )}
-          <SubmitButton pendingText="Adding…">Add person</SubmitButton>
-        </form>
-        <p className="muted" style={{ fontSize: "12px", margin: 0 }}>
-          Most people only watch TV: you manage their playlists and players. You can give them a website login later under Account.
-        </p>
-      </div>
 
     </>
+  );
+}
+
+/** The line under a person's name: how many of their TVs are on, and which have gone quiet. */
+function PersonStatus<L extends { name: string; idleAlerts: boolean; lastUsedAt: Date | null }>({
+  players,
+  isOn,
+  isIdle,
+  idleDays,
+}: {
+  players: L[];
+  isOn: (l: L) => boolean;
+  isIdle: (l: L) => boolean;
+  idleDays: number;
+}) {
+  if (players.length === 0) return <div className="person-status muted">No TVs yet</div>;
+  const on = players.filter(isOn).length;
+  const idle = players.filter(isIdle).map((l) => l.name);
+  const never = players.filter((l) => l.lastUsedAt == null).map((l) => l.name);
+  const list = (names: string[]) => (names.length <= 2 ? names.join(" and ") : `${names.length} TVs`);
+  return (
+    <div className="person-status">
+      <Dot tone={on > 0 ? "success" : "neutral"} label={on > 0 ? "On" : "None on"} />
+      <span>
+        {on} of {players.length} TV{players.length === 1 ? "" : "s"} on
+      </span>
+      {idle.length > 0 && <span className="tone-warning"> · {list(idle)} not seen for {idleDays}+ days</span>}
+      {never.length > 0 && <span className="muted"> · {list(never)} never connected</span>}
+    </div>
   );
 }

@@ -206,6 +206,14 @@ button.text-toggle.open svg { transform: rotate(180deg); }
 .account-panel { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px; margin-bottom: 4px; }
 .account-panel .danger-zone { margin-top: 12px; }
 .add-person { display: grid; gap: 8px; }
+.people-head.list-row-wrap { border-top: 0; margin-bottom: 4px; }
+.people-head > .list-row h1 { margin: 0; }
+.people-head > .row-detail { padding: 4px 0 12px; }
+.people-summary { color: var(--muted); margin: 0 0 16px; }
+.person-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.person-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.person-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.player-row .list-row b { font-weight: 600; color: var(--text); }
 .add-person .row-form { flex-wrap: wrap; }
 .add-person .add-kind { width: 120px; font-weight: 600; font-size: 13px; cursor: help; }
 

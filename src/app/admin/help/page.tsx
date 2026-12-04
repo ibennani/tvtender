@@ -64,7 +64,7 @@ export default async function HelpPage() {
             much easier with a remote.
           </li>
           <li>
-            <strong>Add the person.</strong> On <Link href="/admin/users">People</Link>, under <em>Add a person</em>,
+            <strong>Add the person.</strong> On <Link href="/admin/users">People</Link>, click <em>+ Add a person</em> and
             type a name next to <em>Watches TV only</em>.
           </li>
           <li>

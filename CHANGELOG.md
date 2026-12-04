@@ -6,6 +6,7 @@ What changed in each release. Updating: run the installer again (see the README)
 
 - EPG: each playlist's row keeps the total and "Review matches" on one line, with where the guides come from on the line below (long numbers no longer push the link down).
 - People: "+ New player" is a link that opens the add form, like Account; the "+ New playlist" link left the card (add playlists on Playlists).
+- People: a line under each name says how many of their TVs are on and which have gone quiet or never connected; each TV's row shows its app and what it's on ("on CNN, started 12 minutes ago") or when it was last seen and on what. A summary at the top counts people and TVs on now. "+ Add a person" moved to the top and opens the add forms.
 
 ## 0.8.1 (2026-12-04)
 
