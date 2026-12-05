@@ -59,6 +59,10 @@ and prints the address to type into each TV. [docs/setups.md](docs/setups.md) wa
 | … and you can't or won't open ports (CGNAT) | [**Over Tailscale**](docs/setups.md#home-server-over-tailscale): remote TVs join your private network, nothing opened | home network → also in other homes, over Tailscale |
 | You already run Caddy, nginx, Traefik… | [**Your own reverse proxy**](docs/setups.md#your-own-reverse-proxy): proxy to `127.0.0.1:3101`. [install/Caddyfile.example](install/Caddyfile.example) is ready-made | either → my own reverse proxy |
 
+For example, a first install on a Raspberry Pi with every TV in the same house:
+
+<img src="site/img/installer.png" width="760" alt="The installer in a terminal: it asks where the server is (home network) and where the IPTV players are (only on this home network), checks port 3100 is free, starts TV Tender, then prints the address to open with a one-time setup code, the address to use on each TV, and a to-do list: reserve the server's address in the router and back up the .env file">
+
 Change the setup later, keeping your secrets and data:
 
 ```sh
