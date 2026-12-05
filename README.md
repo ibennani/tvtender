@@ -41,17 +41,26 @@ TV Tender is running.
 Open that address, enter the setup code with your email and a password, and you're the admin. The code works
 once; if you lose it, `cd ~/tvtender && docker compose logs app | grep "Setup code"` shows it again.
 
-It asks one question: a domain for HTTPS. There are three ways in:
-
-| | When | How |
-| --- | --- | --- |
-| **Home network** | the server and the TVs are in the same house | press Enter at the question. TV Tender is on `http://<server-ip>:3100` |
-| **Built-in HTTPS** | TVs in other homes reach it over the internet | point a domain's DNS at the server, free ports 80 and 443, and type the domain. A certificate is fetched and renewed for you |
-| **Your own reverse proxy** | you already run Caddy, nginx, Traefik… on this host | set `COMPOSE_PROFILES=` (empty) and `PUBLIC_URL` in `.env`, proxy to `127.0.0.1:3101`. [install/Caddyfile.example](install/Caddyfile.example) is a ready-made Caddy site |
-
 Without curl-to-shell: download `docker-compose.yml` and `.env.example` from the
 [latest release](https://github.com/tvtender/tvtender/releases/latest) (or [install/](install/)) into a
 folder, copy `.env.example` to `.env`, fill in the two secrets, `chmod 600 .env` and run `docker compose up -d`.
+
+### Which setup?
+
+The installer asks one question: a domain for HTTPS. The answer depends on where the server is and where the
+TVs are. [docs/setups.md](docs/setups.md) walks through each setup step by step.
+
+| Your situation | Setup | At the question |
+| --- | --- | --- |
+| Server and TVs in the same house | [**At home**](docs/setups.md#at-home): TVs use `http://<server-ip>:3100`. Give the server a fixed local address in your router | press Enter |
+| TVs in other homes, server on a VPS | [**On a VPS**](docs/setups.md#on-a-vps): point a domain at it, free ports 80 and 443. Caddy fetches the certificate | type the domain |
+| TVs in other homes, server at home | [**Open to the internet**](docs/setups.md#home-server-open-to-the-internet): forward port 443, dynamic DNS for the domain | type the domain |
+| … and you can't or won't open ports (CGNAT) | [**Over Tailscale**](docs/setups.md#home-server-over-tailscale): remote TVs join your private network, nothing opened | press Enter |
+| You already run Caddy, nginx, Traefik… | [**Your own reverse proxy**](docs/setups.md#your-own-reverse-proxy): proxy to `127.0.0.1:3101`. [install/Caddyfile.example](install/Caddyfile.example) is ready-made | – |
+
+> [!TIP]
+> Video never goes through the server, so a home server on ordinary broadband is enough for TVs in other
+> homes: its upload speed doesn't matter.
 
 ### First steps in the app
 

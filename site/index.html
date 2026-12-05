@@ -89,6 +89,19 @@
   .arrow b { display: block; color: var(--accent); font-size: 20px; }
   .video { text-align: center; color: var(--ok); font-size: 14px; border: 1px dashed rgba(84,176,84,.5); border-radius: var(--radius); padding: 10px; }
 
+  /* where it runs */
+  .setups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 20px; }
+  .setup { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; display: flex; flex-direction: column; }
+  .setup .icon { margin-bottom: 12px; }
+  .setup .where { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .setup strong { display: block; font-size: 17px; margin-bottom: 6px; }
+  .setup p { margin: 0 0 16px; color: var(--muted); font-size: 14.5px; }
+  .checks { list-style: none; margin: auto 0 0; padding: 14px 0 0; border-top: 1px solid var(--border); display: grid; gap: 6px; font-size: 14px; }
+  .checks li { display: flex; gap: 8px; align-items: flex-start; }
+  .checks svg { flex: none; margin-top: 4px; color: var(--ok); }
+  .checks li.note-item { color: var(--muted); }
+  .checks li.note-item svg { color: var(--muted); }
+  .more { margin-top: 16px; font-size: 15px; }
   /* quick start */
   .qs { display: grid; grid-template-columns: 1fr 1.4fr; gap: 32px; align-items: start; }
   .qs > * { min-width: 0; } /* lets the code block scroll instead of widening the page */
@@ -131,11 +144,11 @@
   a.coffee:hover { color: var(--text); border-color: #ffdd00; }
   a.coffee svg { flex: none; }
   .soon .short { display: none; }
-  @media (max-width: 1100px) { .features { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 1100px) { .features, .setups { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 860px) {
     .soon .long { display: none; } .soon .short { display: inline; }
     header nav { display: none; }
-    .pillars, .features, .gallery, .qs, .hosted { grid-template-columns: 1fr; }
+    .pillars, .features, .setups, .gallery, .qs, .hosted { grid-template-columns: 1fr; }
     .hosted { padding: 24px 20px; }
     .flow { grid-template-columns: 1fr; }
     .arrow b { transform: rotate(90deg); }
@@ -155,6 +168,7 @@
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
       <a href="#screens">Screens</a>
+      <a href="#where">Where it runs</a>
       <a href="#start">Quick start</a>
     </nav>
     <span class="spacer"></span>
@@ -287,6 +301,61 @@
           <figcaption><strong>Guide refresh.</strong> Every feed downloaded, matched and stored, with progress you can see.</figcaption>
         </figure>
       </div>
+    </div>
+  </section>
+
+  <section id="where">
+    <div class="wrap">
+      <h2>Runs where it suits you</h2>
+      <p class="sub">On a Raspberry Pi at home or a small VPS, for TVs in the same house or in other homes. Pick the setup that fits: the installer asks one question.</p>
+      <div class="setups">
+        <div class="setup">
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/></svg></div>
+          <div class="where">One house</div>
+          <strong>At home</strong>
+          <p>The server and every TV are in the same house. TVs use its local address.</p>
+          <ul class="checks">
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>No domain needed</li>
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Nothing open to the internet</li>
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>A Raspberry Pi is plenty</li>
+          </ul>
+        </div>
+        <div class="setup">
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H7a5 5 0 1 1 1.1-9.9A6 6 0 0 1 19.5 11 4 4 0 0 1 17.5 19z"/></svg></div>
+          <div class="where">TVs anywhere</div>
+          <strong>On a VPS</strong>
+          <p>The simplest way to look after TVs in other homes. Nothing at your place changes.</p>
+          <ul class="checks">
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>HTTPS set up for you</li>
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>1 GB of RAM is enough</li>
+            <li class="note-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="4"/></svg>Needs a domain</li>
+          </ul>
+        </div>
+        <div class="setup">
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
+          <div class="where">TVs anywhere</div>
+          <strong>Home server, family elsewhere</strong>
+          <p>Your server stays at home and their TVs reach it over HTTPS with your own domain.</p>
+          <ul class="checks">
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>No monthly server bill</li>
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Dynamic DNS is fine</li>
+            <li class="note-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="4"/></svg>Opens one port: 443</li>
+          </ul>
+        </div>
+        <div class="setup">
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+          <div class="where">TVs anywhere · no open ports</div>
+          <strong>Private, with Tailscale</strong>
+          <p>Remote TVs join your own private network. Works even when your internet provider won't let you open ports.</p>
+          <ul class="checks">
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Nothing opened on your router</li>
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Encrypted end to end</li>
+            <li class="note-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="4"/></svg>Tailscale app on each remote TV</li>
+          </ul>
+        </div>
+      </div>
+      <div class="video">Video goes straight from the provider to each TV, so a home server on ordinary broadband is enough: its upload speed never matters.</div>
+      <p class="more"><a href="https://github.com/tvtender/tvtender/blob/main/docs/setups.md">Step-by-step guide for each setup →</a></p>
     </div>
   </section>
 
