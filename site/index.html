@@ -110,6 +110,7 @@
   .qs li strong { color: var(--text); }
   pre { margin: 0; background: #141414; border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; overflow-x: auto; font-size: 13.5px; line-height: 1.7; color: #e6e6e6; }
   pre .c { color: #7f8c98; }
+  .qs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .note { color: var(--muted); font-size: 14px; margin-top: 12px; }
 
   /* hosted waitlist */
@@ -185,8 +186,8 @@
       <span class="eyebrow">Self-hosted · open source</span>
       <h1>Manage IPTV for your whole family from one small server</h1>
       <p class="lead">
-        TV Tender lets you admin the TV service for your parents, grandparents or anyone else from home. Add their
-        subscription once, choose what they watch, and fix problems without touching their TV.
+        TV Tender lets you run the TV service for your parents, grandparents or anyone else, wherever they live. Add
+        their subscription once, choose what they watch, and fix problems without touching their TV.
       </p>
       <div class="chips">
         <span>Docker Compose</span><span>Postgres</span><span>Xtream Codes &amp; M3U</span><span>XMLTV guide</span><span>Works with popular IPTV players</span>
@@ -198,7 +199,7 @@
   <section id="features">
     <div class="wrap">
       <h2>Everything you need to manage your family's TV&nbsp;service</h2>
-      <p class="sub">From your own home, however far away they live.</p>
+      <p class="sub">Every TV you look after, from one admin page.</p>
       <div class="features">
         <div class="feature">
           <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7M17 4a4 4 0 010 8M22 21c0-3-2-6-5-7"/></svg>People and players</h3>
@@ -214,7 +215,7 @@
         </div>
         <div class="feature">
           <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>A guide that matches</h3>
-          <p>Combines the provider's guide with free XMLTV feeds and matches by id, name, call sign, local station and regional sports network. Match the rest in one go, fix a feed's times, and see how many channels have a guide.</p>
+          <p>Combines the provider's guide with free XMLTV feeds and matches channels by id, name and call sign. Match the rest in one go and see how many channels have a guide.</p>
         </div>
         <div class="feature">
           <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10 21a2 2 0 004 0"/></svg>Alerts before the phone rings</h3>
@@ -222,7 +223,7 @@
         </div>
         <div class="feature">
           <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M6 12h12M10 18h4"/></svg>Category picker</h3>
-          <p>Hide what nobody watches, or don't import it at all to keep the database small. A 50,000-channel provider becomes a few hundred, and new categories can stay out by default.</p>
+          <p>Hide what nobody watches, or skip importing it. A 50,000-channel provider becomes a few hundred, and new categories can stay out by default.</p>
         </div>
         <div class="feature">
           <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 21s-8-5-8-11a4.5 4.5 0 018-2.8A4.5 4.5 0 0120 10c0 6-8 11-8 11z"/></svg>Favourites that stay</h3>
@@ -248,23 +249,16 @@
         <div class="node"><strong>Your provider</strong><span>Xtream Codes or M3U</span></div>
       </div>
       <div class="video">Video streams straight from the provider to the TV (a redirect), never through TV Tender.</div>
-    </div>
-  </section>
-
-  <section>
-    <div class="wrap">
-      <h2>Bring your own subscription</h2>
-      <p class="sub">TV Tender doesn't sell or include any content. It sits between the subscriptions you have and the TVs that use them, and makes them easy to run for people who never touch the settings.</p>
-      <div class="pillars">
+      <div class="pillars" style="margin-top:16px">
         <div class="pillar">
-          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
-          <strong>No video through your server</strong>
-          <p>Players get a redirect and stream straight from the provider. A 1 GB VPS handles a whole family.</p>
+          <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div>
+          <strong>Bring your own subscription</strong>
+          <p>TV Tender doesn't sell or include any content. It organises the subscriptions you already have.</p>
         </div>
         <div class="pillar">
           <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 22h8"/></svg></div>
-          <strong>Works with the apps you use</strong>
-          <p>Every TV sees a standard Xtream Codes server: TiviMate, IPTV Smarters, or any app with an Xtream login.</p>
+          <strong>Works with the apps they use</strong>
+          <p>TiviMate, IPTV Smarters, or any app with an Xtream Codes login. Nothing new to learn on the TV.</p>
         </div>
         <div class="pillar">
           <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg></div>
@@ -311,7 +305,7 @@
       <div class="setups">
         <div class="setup">
           <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-6h6v6"/></svg></div>
-          <div class="where">One house</div>
+          <div class="where">Simplest</div>
           <strong>At home</strong>
           <p>The server and every TV are in the same house. TVs use its local address.</p>
           <ul class="checks">
@@ -322,18 +316,18 @@
         </div>
         <div class="setup">
           <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H7a5 5 0 1 1 1.1-9.9A6 6 0 0 1 19.5 11 4 4 0 0 1 17.5 19z"/></svg></div>
-          <div class="where">TVs anywhere</div>
+          <div class="where">Easiest for family elsewhere</div>
           <strong>On a VPS</strong>
-          <p>The simplest way to look after TVs in other homes. Nothing at your place changes.</p>
+          <p>Rent a small server, and TVs anywhere reach it over HTTPS. Nothing at your place changes.</p>
           <ul class="checks">
             <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>HTTPS set up for you</li>
-            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>1 GB of RAM is enough</li>
+            <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>No hardware at home</li>
             <li class="note-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="4"/></svg>Needs a domain</li>
           </ul>
         </div>
         <div class="setup">
           <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
-          <div class="where">TVs anywhere</div>
+          <div class="where">No server bill</div>
           <strong>Home server, family elsewhere</strong>
           <p>Your server stays at home and their TVs reach it over HTTPS with your own domain.</p>
           <ul class="checks">
@@ -344,7 +338,7 @@
         </div>
         <div class="setup">
           <div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
-          <div class="where">TVs anywhere · no open ports</div>
+          <div class="where">Most private</div>
           <strong>Private, with Tailscale</strong>
           <p>Remote TVs join your own private network. Works even when your internet provider won't let you open ports.</p>
           <ul class="checks">
@@ -363,16 +357,16 @@
     <div class="wrap qs">
       <div>
         <h2>Quick start</h2>
-        <p class="sub" style="margin-bottom:20px">Runs anywhere Docker does. Full instructions are in the <a href="https://github.com/tvtender/tvtender#readme">README</a>.</p>
+        <p class="sub" style="margin-bottom:20px">Full instructions are in the <a href="https://github.com/tvtender/tvtender#readme">README</a>.</p>
         <ul>
           <li><strong>A small Linux server</strong> with Docker and the Compose plugin. 1 GB of RAM is enough.</li>
-          <li><strong>Optional: a domain</strong> for HTTPS. The installer can set it up for you, or use your own reverse proxy.</li>
+          <li><strong>A domain</strong>, only if TVs in other homes connect over HTTPS. See <a href="#where">where it runs</a>.</li>
           <li><strong>Your own subscription</strong> from a provider of your choice.</li>
         </ul>
       </div>
       <div>
 <pre><span class="c"># installs into ~/tvtender (read it first on GitHub if you like)</span>
-curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install.sh | sh</pre>
+curl -fsSL https://github.com/<wbr>tvtender/<wbr>tvtender/<wbr>releases/<wbr>latest/<wbr>download/<wbr>install.sh | sh</pre>
         <p class="note">It generates your secrets, starts TV Tender and prints the address and a one-time setup code. Open the address, enter the code to create your admin account, then add people, playlists and players. Run it again any time to update.</p>
       </div>
     </div>
