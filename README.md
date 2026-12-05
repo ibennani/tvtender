@@ -47,16 +47,26 @@ folder, copy `.env.example` to `.env`, fill in the two secrets, `chmod 600 .env`
 
 ### Which setup?
 
-The installer asks one question: a domain for HTTPS. The answer depends on where the server is and where the
-TVs are. [docs/setups.md](docs/setups.md) walks through each setup step by step.
+The installer asks two questions: where this server is (your home network or a VPS) and where your IPTV
+players are. Then it checks that setup (domain, ports, Tailscale), gets the HTTPS certificate if there is one,
+and prints the address to type into each TV. [docs/setups.md](docs/setups.md) walks through each setup.
 
-| Your situation | Setup | At the question |
+| Your situation | Setup | Answers |
 | --- | --- | --- |
-| Server and TVs in the same house | [**At home**](docs/setups.md#at-home): TVs use `http://<server-ip>:3100`. Give the server a fixed local address in your router | press Enter |
-| TVs in other homes, server on a VPS | [**On a VPS**](docs/setups.md#on-a-vps): point a domain at it, free ports 80 and 443. Caddy fetches the certificate | type the domain |
-| TVs in other homes, server at home | [**Open to the internet**](docs/setups.md#home-server-open-to-the-internet): forward port 443, dynamic DNS for the domain | type the domain |
-| … and you can't or won't open ports (CGNAT) | [**Over Tailscale**](docs/setups.md#home-server-over-tailscale): remote TVs join your private network, nothing opened | press Enter |
-| You already run Caddy, nginx, Traefik… | [**Your own reverse proxy**](docs/setups.md#your-own-reverse-proxy): proxy to `127.0.0.1:3101`. [install/Caddyfile.example](install/Caddyfile.example) is ready-made | – |
+| Server and TVs in the same house | [**At home**](docs/setups.md#at-home): TVs use `http://<server-ip>:3100`. Give the server a fixed local address in your router | home network → only on this home network |
+| TVs in other homes, server on a VPS | [**On a VPS**](docs/setups.md#on-a-vps): point a domain at it, free ports 80 and 443. Caddy fetches the certificate | VPS → over HTTPS |
+| TVs in other homes, server at home | [**Open to the internet**](docs/setups.md#home-server-open-to-the-internet): forward port 443, dynamic DNS for the domain | home network → also in other homes, over HTTPS |
+| … and you can't or won't open ports (CGNAT) | [**Over Tailscale**](docs/setups.md#home-server-over-tailscale): remote TVs join your private network, nothing opened | home network → also in other homes, over Tailscale |
+| You already run Caddy, nginx, Traefik… | [**Your own reverse proxy**](docs/setups.md#your-own-reverse-proxy): proxy to `127.0.0.1:3101`. [install/Caddyfile.example](install/Caddyfile.example) is ready-made | either → my own reverse proxy |
+
+Change the setup later, keeping your secrets and data:
+
+```sh
+curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install.sh | sh -s -- --reconfigure
+```
+
+For scripted installs, `SERVER=home|vps` and `PLAYERS=local|https|tailscale|proxy` (with `DOMAIN=` for HTTPS
+or your own proxy) skip the questions.
 
 > [!TIP]
 > Video never goes through the server, so a home server on ordinary broadband is enough for TVs in other

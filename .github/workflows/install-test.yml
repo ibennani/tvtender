@@ -1,8 +1,8 @@
 name: Install test
 
 # Runs install/install.sh on a clean Ubuntu machine with an image built from this commit, the way a new user
-# would: plain http on port 3100, a backup, a re-run as an update, a reinstall over old data, then built-in
-# HTTPS (Caddy, DOMAIN=localhost).
+# would: plain http on port 3100, a backup, a re-run as an update, a reinstall over old data, built-in
+# HTTPS (Caddy, DOMAIN=localhost), then --reconfigure to a home server with HTTPS and to home network only.
 on:
   workflow_dispatch:
   pull_request:
@@ -74,6 +74,26 @@ jobs:
           curl -ksS https://localhost/setup | grep -q "Welcome to TV Tender"
           # Only 80/443 face the network in HTTPS mode.
           if curl -fsS --max-time 3 http://$(hostname -I | awk '{print $1}'):3100/api/health; then echo "should not be reachable"; exit 1; fi
+
+      - name: Reconfigure to a home server with HTTPS (local address too), keeps secrets
+        run: |
+          set -eu
+          secrets() { grep -E '^(APP_SECRET|POSTGRES_PASSWORD)=' $HOME/tv-https/.env | sha256sum; }
+          before=$(secrets)
+          SERVER=home PLAYERS=https DOMAIN=localhost TVTENDER_DIR=$HOME/tv-https sh install/install.sh --reconfigure | tee reconf1.log
+          grep -q "Switched to: home network, players also in other homes over HTTPS" reconf1.log
+          test "$before" = "$(secrets)"
+          grep -q '^COMPOSE_PROFILES=https,http$' $HOME/tv-https/.env
+          for i in $(seq 1 30); do curl -ksf https://localhost/api/health && break; sleep 2; done
+          curl -fsS http://$(hostname -I | awk '{print $1}'):3100/api/health
+      - name: Reconfigure to home network only (HTTPS proxy removed)
+        run: |
+          set -eu
+          SERVER=home PLAYERS=local TVTENDER_DIR=$HOME/tv-https sh install/install.sh --reconfigure | tee reconf2.log
+          grep -q "Switched to: home network, players only on this network" reconf2.log
+          curl -fsS http://$(hostname -I | awk '{print $1}'):3100/api/health
+          if curl -ksf --max-time 3 https://localhost/api/health; then echo "443 should be closed"; exit 1; fi
+          test -z "$(cd $HOME/tv-https && docker compose ps -q https)"
       - name: Logs on failure
         if: failure()
         run: |

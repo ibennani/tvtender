@@ -30,7 +30,7 @@ flowchart TD
 | Works behind CGNAT | ✅ | ✅ | – | ✅ |
 | Extra app on each remote TV | – | – | – | Tailscale |
 | Costs | – | a few dollars a month | – | – (free plan) |
-| At the installer's question | press Enter | type the domain | type the domain | press Enter |
+| Installer answers | home network → only on this home network | VPS → over HTTPS | home network → also in other homes, over HTTPS | home network → also in other homes, over Tailscale |
 
 Already run Caddy, nginx or Traefik on the machine? See [Your own reverse proxy](#your-own-reverse-proxy).
 
@@ -48,13 +48,14 @@ The server and every TV are in the same house. Nothing is reachable from the int
 1. **Give the server a fixed local address.** In your router, reserve its current address for it (often
    called *DHCP reservation*, *static lease* or *address reservation*). Otherwise the router may hand it a
    new address after a power cut, and every TV quietly stops working.
-2. **Install** and press <kbd>Enter</kbd> at the domain question:
+2. **Install**, and answer *on my home network*, then *only on this home network*:
 
    ```sh
    curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install.sh | sh
    ```
 
-3. **Set up each TV** with `http://<server-ip>:3100` and the login from its person's card.
+3. **Set up each TV** with the address the installer prints (`http://<server-ip>:3100`) and the login from
+   its person's card.
 
 > [!WARNING]
 > Don't forward port 3100 on your router to reach this setup from outside. It's plain http, so passwords
@@ -79,7 +80,8 @@ changes.
 3. **Free ports 80 and 443** (nothing else may listen on them; the bundled Caddy uses both), and **allow 443
    in the firewall** (`sudo ufw allow 443/tcp` on Ubuntu). Port 80 can stay closed to the internet: see
    [why](#home-server-open-to-the-internet) below.
-4. **Install** and type the domain at the question. Caddy fetches and renews the certificate itself.
+4. **Install**, answer *on a VPS*, then *over HTTPS*, and type the domain. The installer checks it points to
+   this server and waits for the certificate; Caddy renews it by itself.
 5. **Set up each TV** with `https://tv.example.com`.
 
 > [!NOTE]
@@ -105,24 +107,16 @@ The server stays at home and TVs in other homes reach it through your router, us
 4. **Forward TCP port 443** on the router to that address. Port 80 isn't needed: Caddy proves the domain is
    yours over 443 when it fetches the certificate. (It still uses port 80 on the server itself, so keep that
    free there.)
-5. **Install** and type the domain at the question.
-6. **Set up each TV** with `https://tv.example.com`, including the `https://`.
+5. **Install**, answer *on my home network*, then *also in other homes, over HTTPS*, and type the domain. The
+   installer waits for the certificate, and if it can't get one, says what to check.
+6. **Set up each TV** in another home with `https://tv.example.com`, including the `https://`. TVs in the
+   house use the local address the installer prints, `http://<server-ip>:3100`: some routers can't reach
+   their own public address from inside ("NAT loopback").
 
 > [!NOTE]
 > **Why leave port 80 closed?** Port 80 is plain http. If it's open, a TV app set up with `http://` by
 > mistake still works, but only after sending its login across the internet unencrypted, then being
 > redirected. With 80 closed, that mistake fails straight away and you notice.
-
-> [!TIP]
-> **TVs in the house too?** Some routers can't reach their own public address from inside ("NAT loopback"),
-> so TVs at home can't open the domain. Turn on the local address as well, and set those TVs up with
-> `http://<server-ip>:3100`:
->
-> ```sh
-> cd ~/tvtender
-> sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=https,http/' .env
-> docker compose up -d
-> ```
 
 > [!WARNING]
 > Your home's public address is now where the server lives. The sign-in page is rate-limited, but keep the
@@ -136,21 +130,22 @@ The server stays at home and nothing is opened on the router. Remote TVs join yo
 [Tailscale](https://tailscale.com), which encrypts everything between them. Works behind CGNAT, and the free
 personal plan covers a family.
 
-1. **Install Tailscale on the server** and sign in. Note its Tailscale name (e.g. `tvserver`, from the
-   admin console) or address (`100.x.y.z`).
-2. **Install TV Tender** and press <kbd>Enter</kbd> at the domain question.
-3. **Tell TV Tender its address**, so the setup pages show the one TVs can reach:
-
-   ```sh
-   cd ~/tvtender
-   echo 'PUBLIC_URL=http://100.x.y.z:3100' >> .env
-   docker compose up -d
-   ```
-
-4. **On each remote TV**, install the Tailscale app (Android TV and Google TV have it in the Play Store) and
-   sign in to the same account. Then set up the TV app with `http://100.x.y.z:3100`.
-5. **In the Tailscale admin console, turn off key expiry** for the TVs and the server. Otherwise each one
+1. **Install Tailscale on the server** and sign in (`sudo tailscale up`).
+2. **Install TV Tender**, answer *on my home network*, then *also in other homes, over Tailscale*. The
+   installer finds the server's Tailscale address (`100.x.y.z`) and makes it the address TVs are given.
+3. **On each remote TV**, install the Tailscale app (Android TV and Google TV have it in the Play Store) and
+   sign in to the same account. Then set up the TV app with `http://100.x.y.z:3100`. TVs in the house use
+   the local address without Tailscale.
+4. **In the Tailscale admin console, turn off key expiry** for the TVs and the server. Otherwise each one
    signs out after a few months and its channels stop working until someone signs it in again.
+
+<details>
+<summary>On a VPS instead</summary>
+
+Answer *on a VPS*, then *over Tailscale*. TV Tender then listens on the Tailscale address only, so nothing
+is open to the internet. The installer prints three commands that make Docker start after Tailscale when
+the VPS reboots; run them once.
+</details>
 
 > [!IMPORTANT]
 > Before leaving a TV, restart it and check that Tailscale connects again by itself and the channels load.
@@ -165,8 +160,8 @@ the internet in the clear.
 
 Already running Caddy, nginx, Traefik or a Cloudflare setup on the same machine? Let it handle TV Tender too.
 
-1. In `~/tvtender/.env`, set `COMPOSE_PROFILES=` (empty) and `PUBLIC_URL=https://tv.example.com`, then run
-   `docker compose up -d`. The app listens on `127.0.0.1:3101`, for this machine only.
+1. **Install**, answer where the server is, then *I'll use my own reverse proxy*, and type the domain. The
+   app listens on `127.0.0.1:3101`, for this machine only.
 2. Proxy your site to `127.0.0.1:3101`, and **overwrite `X-Real-IP` with the visitor's address**: the app
    uses it for sign-in rate limits. [install/Caddyfile.example](../install/Caddyfile.example) is a ready-made
    Caddy site, including Cloudflare's trusted proxies and keeping passwords out of the access log.
@@ -186,7 +181,11 @@ Already running Caddy, nginx, Traefik or a Cloudflare setup on the same machine?
 - **Some apps can't follow https to http.** Most providers stream over plain http. TiviMate, IPTV Smarters,
   VLC and mpv-based players follow the redirect fine. Some apps built on Android's stock player don't: see
   [Plain-http player address](../README.md#plain-http-player-address).
-- **Switching later.** The setup lives in `~/tvtender/.env` (`COMPOSE_PROFILES`, `DOMAIN`, `PUBLIC_URL`).
-  Change it and run `docker compose up -d`. If the address TVs use changes, each TV needs the new one.
+- **Switching later.** Run the installer with `--reconfigure` and answer the questions again. Your secrets
+  and data stay. If the address TVs use changes, each TV needs the new one.
+
+  ```sh
+  curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install.sh | sh -s -- --reconfigure
+  ```
 - **Moving to a new server.** Install there, copy your `.env` and a backup across (see
   [Backups](../README.md#backups)). With a domain, point it at the new server and the TVs never notice.
