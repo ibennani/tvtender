@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.8.3 (2026-12-05)
 
 - Installer: two questions instead of "a domain for HTTPS?": where this server is (home network or VPS) and where your IPTV players are (only at home, other homes over HTTPS, other homes over Tailscale, or your own reverse proxy). It then checks that setup (the domain points here and isn't behind Cloudflare's orange cloud, ports are free, Tailscale is connected), waits for the HTTPS certificate and explains what to check if it can't get one, and prints what to type into each TV plus a short to-do list. A home server with HTTPS also gets the local address for TVs in the house. `--reconfigure` asks again later and keeps secrets and data. `SERVER=` and `PLAYERS=` skip the questions; `DOMAIN=` on its own works as before. New guide: [docs/setups.md](docs/setups.md).
 - Player details show the Android version the video player reports when an app sends a made-up one for its channel list (iMPlayer always claims "Android 12; Pixel 5").
