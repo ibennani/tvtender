@@ -1,4 +1,5 @@
-// Films & series (VOD) from an Xtream provider. Only the categories are stored, and they start hidden.
+// Films & series (VOD) from an Xtream provider. Only the categories and the series of known episodes are stored,
+// and categories start hidden.
 // Titles are never kept here: the player API asks the provider for them when a TV asks, and filters the
 // answer to the categories an admin has shown. Video never goes through this server: a play is a
 // redirect to the provider, like live channels (see redirect-stream.ts).
@@ -196,57 +197,51 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
   return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
 }
 
-// What a play needs to be checked: the category of each film or episode and a readable label. Filled
-// when a TV asks for a title's info, and when a film is played. Bounded, so memory stays flat. Episodes
-// not in here (after a restart, say) are refused until their series is opened again in the app.
-type Known = { category: string; label: string };
-const INDEX_MAX = 50_000;
-const known = new Map<string, Known>();
-
-function indexKey(sourceId: string, kind: VodKind, id: string) {
-  return `${sourceId}|${kind}|${id}`;
-}
-
-function remember(sourceId: string, kind: VodKind, id: string, value: Known) {
-  const key = indexKey(sourceId, kind, id);
-  if (!known.has(key) && known.size >= INDEX_MAX) known.delete(known.keys().next().value!);
-  known.set(key, value);
-}
-
-/** Asks the provider for one film's or series' info and remembers what it says about categories. */
+// What a play is checked against: a film's category and label come from its info (asked again on each play, so
+// nothing is kept in memory); an episode's come from the episode table, written when its series is opened.
+/** Asks the provider for one film's or series' info. Remembers the episodes of a series in the database. */
 async function providerInfo(source: SourceWithUrls, kind: VodKind, id: string): Promise<Record<string, unknown> | null> {
   const params: Record<string, string> = kind === "FILM" ? { action: "get_vod_info", vod_id: id } : { action: "get_series_info", series_id: id };
+  let data: Record<string, unknown> | null = null;
   try {
     const { result } = await providerApiJson(source, params);
-    if (!result || typeof result !== "object" || Array.isArray(result)) return null;
-    const data = result as Record<string, unknown>;
-    learn(source.id, kind, id, data);
-    return data;
+    if (result && typeof result === "object" && !Array.isArray(result)) data = result as Record<string, unknown>;
   } catch {
     return null;
   }
+  if (data && kind === "SERIES") await learnEpisodes(source.id, id, data);
+  return data;
 }
 
-/** Remembers the category and label of a film (asked by its id) or of each episode in a series' info. */
-function learn(sourceId: string, kind: VodKind, id: string, data: Record<string, unknown>) {
+/**
+ * Writes each episode of a series (from its info) with its series, category and label, so a play after a restart
+ * still knows what to check. Upserted, so a series opened again picks up changes.
+ */
+async function learnEpisodes(sourceId: string, seriesId: string, data: Record<string, unknown>) {
   const info = (data.info ?? {}) as Record<string, unknown>;
-  const movie = (data.movie_data ?? {}) as Record<string, unknown>;
-  if (kind === "FILM") {
-    const name = String(movie.name ?? info.name ?? "film");
-    remember(sourceId, "FILM", id, { category: String(movie.category_id ?? ""), label: `Film: ${name}`.slice(0, 200) });
-    return;
-  }
   const series = String(info.name ?? "series");
+  const category = String(info.category_id ?? "");
   const episodes = data.episodes && typeof data.episodes === "object" ? Object.values(data.episodes as Record<string, unknown>) : [];
+  // A map keeps one row per episode id: the upsert below can't touch the same row twice in one statement.
+  const labels = new Map<string, string>();
   for (const season of episodes) {
     if (!Array.isArray(season)) continue;
     for (const ep of season as Record<string, unknown>[]) {
       if (ep?.id == null) continue;
       ep.direct_source = "";
       const title = String(ep.title ?? `Episode ${ep.episode_num ?? ""}`).trim();
-      remember(sourceId, "SERIES", String(ep.id), { category: String(info.category_id ?? ""), label: `Series: ${series} · ${title}`.slice(0, 200) });
+      labels.set(String(ep.id), `Series: ${series} · ${title}`.slice(0, 200));
     }
   }
+  if (!labels.size) return;
+  const ids = [...labels.keys()];
+  const names = [...labels.values()];
+  await db.$executeRaw`
+    INSERT INTO "VodEpisode" ("sourceId", "episodeId", "seriesId", "category", "label")
+    SELECT ${sourceId}::text, e, ${seriesId}::text, ${category}::text, l
+    FROM unnest(${ids}::text[], ${names}::text[]) AS t(e, l)
+    ON CONFLICT ("sourceId", "episodeId") DO UPDATE
+      SET "seriesId" = EXCLUDED."seriesId", "category" = EXCLUDED."category", "label" = EXCLUDED."label"`;
 }
 
 /**
@@ -274,11 +269,17 @@ async function isShown(sourceId: string, kind: VodKind, extId: string) {
  */
 export async function vodPlayLabel(ctx: PlayerContext, kind: VodKind, id: string): Promise<string | null> {
   if (!vodOn(ctx)) return null;
-  let hit = known.get(indexKey(ctx.source.id, kind, id));
-  if (!hit && kind === "FILM") {
-    await providerInfo(ctx.source, kind, id);
-    hit = known.get(indexKey(ctx.source.id, kind, id));
+  if (kind === "FILM") {
+    const data = await providerInfo(ctx.source, kind, id);
+    const movie = (data?.movie_data ?? {}) as Record<string, unknown>;
+    const info = (data?.info ?? {}) as Record<string, unknown>;
+    if (!data || !(await isShown(ctx.source.id, kind, String(movie.category_id ?? "")))) return null;
+    return `Film: ${String(movie.name ?? info.name ?? "film")}`.slice(0, 200);
   }
-  if (!hit || !(await isShown(ctx.source.id, kind, hit.category))) return null;
-  return hit.label;
+  const ep = await db.vodEpisode.findUnique({
+    where: { sourceId_episodeId: { sourceId: ctx.source.id, episodeId: id } },
+    select: { category: true, label: true },
+  });
+  if (!ep || !(await isShown(ctx.source.id, kind, ep.category))) return null;
+  return ep.label;
 }

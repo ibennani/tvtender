@@ -147,6 +147,7 @@ model Source {
   syncLogs     SyncLog[]
   playerLogins PlayerLogin[]
   vodCategories VodCategory[]
+  vodEpisodes VodEpisode[]
 
   @@index([ownerUserId])
 }
@@ -202,6 +203,20 @@ model VodCategory {
 
   @@unique([sourceId, kind, extId])
   @@index([sourceId, kind])
+}
+
+/// Which series an episode belongs to, written when the series is opened in the app (get_series_info). A
+/// play asks here, so an episode still plays after a restart.
+model VodEpisode {
+  sourceId  String
+  source    Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  episodeId String
+  seriesId  String
+  category  String
+  /// What a play is recorded as in the activity log, e.g. "Series: Show · Pilot".
+  label     String
+
+  @@id([sourceId, episodeId])
 }
 
 model Channel {
