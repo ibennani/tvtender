@@ -33,6 +33,7 @@ const ERRORS: Record<string, string> = {
   unassigned: "Give this playlist to someone first: players belong to a person.",
   hasPlayers: "Players use this playlist, so it can't change owner. Move them to another of the owner's playlists, or revoke them, first.",
   owner: "That person doesn't exist any more.",
+  vodtype: "Films and series are only available on Xtream Codes playlists.",
 };
 const NOTICES: Record<string, string> = {
   renamed: "Playlist renamed.",
@@ -50,6 +51,8 @@ const NOTICES: Record<string, string> = {
   epg: "Guide feed added. Click the refresh button (↻) next to the guide count to load it.",
   epgedit: "Feed saved. A new time shift is applied at the next guide refresh (within a few minutes).",
   guide: "Guide refresh started. It takes a few minutes; see progress under EPG.",
+  vodOn: "Films & series are on for this playlist. Each player needs its own switch on too, and only the categories you show are offered.",
+  vodOff: "Films & series are off for this playlist. No player sees them now.",
 };
 
 export type HeaderMessages = { error?: string; ok?: string; fixes?: string; ids?: string };
