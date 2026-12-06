@@ -188,12 +188,17 @@ export async function providerApiJson(source: SourceWithUrls, params: Record<str
   return withFailover(source, async (base, user, pass) => getJson(apiUrl(base, user, pass, params)));
 }
 
-export async function getLiveCategories(source: SourceWithUrls) {
+/** A category list from player_api.php: get_live_categories, get_vod_categories or get_series_categories. */
+export async function getCategories(source: SourceWithUrls, action: string) {
   return withFailover(source, async (base, user, pass) => {
-    const data = await getJson(apiUrl(base, user, pass, { action: "get_live_categories" }));
+    const data = await getJson(apiUrl(base, user, pass, { action }));
     if (!Array.isArray(data)) throw new Error("unexpected categories response");
     return data as XtreamCategory[];
   });
+}
+
+export function getLiveCategories(source: SourceWithUrls) {
+  return getCategories(source, "get_live_categories");
 }
 
 /**
