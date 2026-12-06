@@ -475,7 +475,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   });
   await step("Turn films & series on for the playlist and for the TV: still nothing shown, new categories start hidden", async () => {
     await playlistVod(true);
+    await page.goto(`${B}/admin/sources/${alice}`);
+    await page.locator("h2#films + div.card").screenshot({ path: `${SHOTS}vod-playlist-card.png` });
     await livingVod(true);
+    await shot("vod-player-switch");
     expect((await tvJson("get_vod_categories")).length === 0, "a hidden category was offered");
     expect((await tvJson("get_series_categories")).length === 0, "a hidden series category was offered");
     return "on for playlist and TV, all categories hidden";
@@ -492,6 +495,8 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
     expect((await text()).includes("Films 2 of 4 shown"), "tab count isn't 2 of 4");
     await shot("vod-picker");
+    await page.goto(`${B}/admin/sources/${alice}/vod?kind=series`);
+    await shot("vod-picker-series");
     return "2 of 4 films, 1 of 2 series shown";
   });
   await step("Picker search: show matching, then hide matching (one kind at a time)", async () => {
