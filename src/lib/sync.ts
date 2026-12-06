@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { decryptSecret, encryptSecret } from "./crypto";
 import { db } from "./db";
 import { downloadTo } from "./epg/xmltv";
+import { addressSecrets, redactLogin } from "./redact";
 import { PlaylistError, readPlaylist, streamIdFor, type PlaylistEntry } from "./m3u";
 import {
   getAccountInfo,
@@ -49,10 +50,13 @@ function errorMessage(err: unknown) {
 async function downloadPlaylist(playlistUrlEnc: string | null, dir: string) {
   if (!playlistUrlEnc) throw new PlaylistError("No playlist URL configured");
   const path = join(dir, "playlist.m3u");
+  let url = "";
   try {
-    await downloadTo(decryptSecret(playlistUrlEnc), path, USER_AGENT);
+    url = decryptSecret(playlistUrlEnc);
+    await downloadTo(url, path, USER_AGENT);
   } catch (err) {
-    const m = errorMessage(err);
+    // The playlist URL carries the login and its host is the server: neither goes into the stored message.
+    const m = redactLogin(errorMessage(err), addressSecrets(url ? [url] : []));
     const hint = /HTTP (401|403)\b/.test(m)
       ? " (login rejected?)"
       : /HTTP (884|[6-9]\d\d)\b/.test(m)
