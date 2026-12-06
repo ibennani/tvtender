@@ -2,6 +2,7 @@
 // categories (one of event slots), nine channels, a small XMLTV guide, get.php M3U output and a plain M3U playlist.
 // Streams are never served: the hub only redirects to them.
 import http from "node:http";
+import { once } from "node:events";
 
 const accounts = { alice: "pw1", bob: "pw2", carol: "pw3" };
 const cats = [
@@ -25,6 +26,45 @@ const carolChans = [
   { ...chans[3], num: 9, stream_id: 720, name: "US: ESPN FHD" },
   { ...chans[0], num: 10, stream_id: 100, name: "Weather", epg_channel_id: null },
 ];
+
+// Films & series: film categories 11 and 12 (a few titles each), series 21 and 22, and category 99 with a
+// generated list of 150,000 films, streamed, for the flat-memory check. Titles carry a direct_source link the
+// hub must blank out. Episodes of series 6001 are 9001 (category 21); of 6002, 9101 (category 22).
+const vodCats = [
+  { category_id: "11", category_name: "US| MOVIES ACTION" },
+  { category_id: "12", category_name: "UK| MOVIES DRAMA" },
+  { category_id: "99", category_name: "US| MOVIES BIG" },
+];
+const seriesCats = [
+  { category_id: "21", category_name: "US| SERIES DRAMA" },
+  { category_id: "22", category_name: "UK| SERIES COMEDY" },
+];
+const BIG_COUNT = 150_000;
+const direct = (kind, id) => `https://provider.example/${kind}/${id}.mkv`;
+const films = [
+  { name: "Action Film", stream_id: 5001, category_id: "11" },
+  { name: "Drama Film", stream_id: 5002, category_id: "12" },
+  { name: "Second Action", stream_id: 5003, category_id: "11" },
+].map((f) => ({ num: 0, ...f, stream_icon: "", rating: "7", added: "0", container_extension: "mkv", direct_source: direct("movie", f.stream_id) }));
+const shows = [
+  { name: "Show One", series_id: 6001, category_id: "21", episode: { id: "9001", title: "Pilot" } },
+  { name: "Show Two", series_id: 6002, category_id: "22", episode: { id: "9101", title: "Opening" } },
+];
+const seriesRow = (s) => ({ num: 0, name: s.name, series_id: s.series_id, cover: "", category_id: s.category_id, rating: "7", last_modified: "0" });
+const bigFilm = (i) => ({ num: i, name: `Generated film ${i}`, stream_id: 100_000 + i, stream_icon: "", rating: "5", added: "0", category_id: "99", container_extension: "mkv", direct_source: "" });
+const bigFilmText = (i) => JSON.stringify(bigFilm(i));
+// Streams the big films list in ~64 kB pieces, waiting for the socket to drain, so the provider never holds the list.
+async function writeBig(res) {
+  let piece = "[";
+  for (let i = 1; i <= BIG_COUNT; i++) {
+    piece += (i > 1 ? "," : "") + bigFilmText(i);
+    if (piece.length > 64_000) {
+      if (!res.write(piece)) await once(res, "drain");
+      piece = "";
+    }
+  }
+  res.end(piece + "]");
+}
 
 const xmltvTime = (h) => new Date(Date.now() + h * 3600e3).toISOString().replace(/[-:T]/g, "").slice(0, 14) + " +0000";
 // Guide ids left out of the next downloads (GET /__drop?ch=CNN.us), like a feed that skips a channel.
@@ -75,6 +115,28 @@ export function startProvider(port) {
       if (!ok) return res.end(JSON.stringify({ user_info: { auth: 0 } }));
       if (action === "get_live_categories") return res.end(JSON.stringify(cats));
       if (action === "get_live_streams") return res.end(JSON.stringify(user === "carol" ? carolChans : chans));
+      if (action === "get_vod_categories") return res.end(JSON.stringify(vodCats));
+      if (action === "get_series_categories") return res.end(JSON.stringify(seriesCats));
+      if (action === "get_vod_streams") {
+        const cat = u.searchParams.get("category_id");
+        if (cat === "99") return writeBig(res);
+        return res.end(JSON.stringify(films.filter((f) => !cat || f.category_id === cat)));
+      }
+      if (action === "get_series") {
+        const cat = u.searchParams.get("category_id");
+        return res.end(JSON.stringify(shows.filter((s) => !cat || s.category_id === cat).map(seriesRow)));
+      }
+      if (action === "get_vod_info") {
+        const f = films.find((x) => String(x.stream_id) === u.searchParams.get("vod_id"));
+        if (!f) return res.end("{}");
+        return res.end(JSON.stringify({ info: { name: f.name, category_id: f.category_id }, movie_data: { ...f, num: undefined } }));
+      }
+      if (action === "get_series_info") {
+        const s = shows.find((x) => String(x.series_id) === u.searchParams.get("series_id"));
+        if (!s) return res.end("{}");
+        const ep = { id: s.episode.id, episode_num: 1, title: s.episode.title, container_extension: "mkv", direct_source: direct("series", s.episode.id), info: {} };
+        return res.end(JSON.stringify({ info: { ...seriesRow(s), name: s.name }, episodes: { 1: [ep] } }));
+      }
       if (action) return res.end("[]");
       return res.end(JSON.stringify({
         user_info: { auth: 1, status: "Active", exp_date: exp, max_connections: "2", active_cons: String(activeCons), allowed_output_formats: ["ts", "m3u8"] },
