@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { applyPendingFixes } from "./carry-fixes";
 import { relinkLists } from "./channel-list";
 import { afterSyncTvIds } from "./tv-ids";
+import { redactLogin } from "./redact";
 import { removeStaleVodCategories, syncVodCategories, type VodSyncResult } from "./vod";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +42,8 @@ async function loadSource(sourceId: string) {
 }
 
 function errorMessage(err: unknown) {
-  return (err instanceof Error ? err.message : String(err)).slice(0, 1000);
+  // Hidden before cut: a provider login cut in half would no longer be recognised.
+  return redactLogin(err instanceof Error ? err.message : String(err)).slice(0, 1000);
 }
 
 // ---------- Playlist download (M3U sources) ----------

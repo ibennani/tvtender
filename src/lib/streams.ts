@@ -5,6 +5,7 @@
 // viewers) and the STREAMS_FULL alert opens. Starts that come while a check is waiting share it.
 import { alertSettings, evaluateAlerts } from "./alerts";
 import { db } from "./db";
+import { redactLogin } from "./redact";
 import { getAccountInfo } from "./xtream";
 
 const DELAY_MS = Number(process.env.STREAMS_CHECK_DELAY_MS) || 20_000;
@@ -25,7 +26,7 @@ export function checkStreamsAfterPlay(sourceId: string, loginId: string) {
   setTimeout(() => {
     const who = waiting.get(sourceId) ?? new Set<string>();
     waiting.delete(sourceId);
-    void check(sourceId, who).catch((err) => console.error("[streams]", err instanceof Error ? err.message : err));
+    void check(sourceId, who).catch((err) => console.error("[streams]", redactLogin(err instanceof Error ? err.message : String(err))));
   }, DELAY_MS).unref();
 }
 
