@@ -42,7 +42,8 @@ async function loadSource(sourceId: string) {
 }
 
 function errorMessage(err: unknown) {
-  return (err instanceof Error ? err.message : String(err)).slice(0, 1000);
+  // Hidden before cut: a provider login cut in half would no longer be recognised.
+  return redactLogin(err instanceof Error ? err.message : String(err)).slice(0, 1000);
 }
 
 // ---------- Playlist download (M3U sources) ----------
