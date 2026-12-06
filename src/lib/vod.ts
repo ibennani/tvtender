@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { VodKind } from "@prisma/client";
 import { db } from "./db";
 import { noStore, type PlayerContext } from "./player";
-import { downloadProviderList, getCategories, listItems, providerApiJson, type SourceWithUrls } from "./xtream";
+import { downloadProviderList, getCategories, listItems, providerApiJson, safeProviderError, type SourceWithUrls } from "./xtream";
 
 /** Provider action that lists each kind's categories. */
 const CATEGORY_ACTION: Record<VodKind, string> = {
@@ -36,7 +36,7 @@ export async function syncVodCategories(sourceId: string, source: SourceWithUrls
       ({ result: cats } = await getCategories(source, CATEGORY_ACTION[kind]));
     } catch (err) {
       const label = kind === "FILM" ? "film" : "series";
-      result.problems.push(`${label} categories not updated (${err instanceof Error ? err.message : String(err)})`);
+      result.problems.push(`${label} categories not updated (${safeProviderError(err, source)})`);
       continue;
     }
     const seen = new Set<string>();
@@ -119,7 +119,7 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
     await downloadProviderList(ctx.source, { action, ...(categoryId != null ? { category_id: categoryId } : {}) }, path);
   } catch (err) {
     await cleanup();
-    console.error("[vod]", action, err instanceof Error ? err.message : err);
+    console.error("[vod]", action, safeProviderError(err, ctx.source));
     return json("[]");
   }
 

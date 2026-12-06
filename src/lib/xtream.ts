@@ -103,6 +103,11 @@ function loginSecrets(source: SourceWithUrls, password: string) {
   return [source.username, password, ...addressSecrets(source.urls.map((u) => u.url))];
 }
 
+/** Why a provider call failed, in words that are safe to log or store: the login and server addresses are hidden. */
+export function safeProviderError(err: unknown, source: SourceWithUrls): string {
+  return redactLogin(describe(err), loginSecrets(source, decryptSecret(source.passwordEnc)));
+}
+
 /**
  * Runs `fn` against each base URL until one succeeds, recording per-URL health.
  * Credential errors are not retried on other mirrors: they share one account.
