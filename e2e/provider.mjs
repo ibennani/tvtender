@@ -27,19 +27,21 @@ const carolChans = [
   { ...chans[0], num: 10, stream_id: 100, name: "Weather", epg_channel_id: null },
 ];
 
-// Films & series: film categories 11 and 12 (a few titles each), series 21 and 22, and category 99 with a
-// generated list of 150,000 films, streamed, for the flat-memory check. Titles carry a direct_source link the
+// Films & series: film categories 11 and 12 (a few titles each), series 21 and 22, and categories 98 and 99 with
+// generated lists of 15,000 and 150,000 films, streamed, for the flat-memory check. Titles carry a direct_source link the
 // hub must blank out. Episodes of series 6001 are 9001 (category 21); of 6002, 9101 (category 22).
 const vodCats = [
   { category_id: "11", category_name: "US| MOVIES ACTION" },
   { category_id: "12", category_name: "UK| MOVIES DRAMA" },
+  { category_id: "98", category_name: "US| MOVIES SMALL" },
   { category_id: "99", category_name: "US| MOVIES BIG" },
 ];
 const seriesCats = [
   { category_id: "21", category_name: "US| SERIES DRAMA" },
   { category_id: "22", category_name: "UK| SERIES COMEDY" },
 ];
-const BIG_COUNT = 150_000;
+// Generated lists for the memory check: a small one (98) and a big one (99) to compare how much memory each adds.
+const GENERATED = { "98": 15_000, "99": 150_000 };
 const direct = (kind, id) => `https://provider.example/${kind}/${id}.mkv`;
 const films = [
   { name: "Action Film", stream_id: 5001, category_id: "11" },
@@ -53,10 +55,10 @@ const shows = [
 const seriesRow = (s) => ({ num: 0, name: s.name, series_id: s.series_id, cover: "", category_id: s.category_id, rating: "7", last_modified: "0" });
 const bigFilm = (i) => ({ num: i, name: `Generated film ${i}`, stream_id: 100_000 + i, stream_icon: "", rating: "5", added: "0", category_id: "99", container_extension: "mkv", direct_source: "" });
 const bigFilmText = (i) => JSON.stringify(bigFilm(i));
-// Streams the big films list in ~64 kB pieces, waiting for the socket to drain, so the provider never holds the list.
-async function writeBig(res) {
+// Streams a generated films list in ~64 kB pieces, waiting for the socket to drain, so the provider never holds it.
+async function writeBig(res, count) {
   let piece = "[";
-  for (let i = 1; i <= BIG_COUNT; i++) {
+  for (let i = 1; i <= count; i++) {
     piece += (i > 1 ? "," : "") + bigFilmText(i);
     if (piece.length > 64_000) {
       if (!res.write(piece)) await once(res, "drain");
@@ -119,7 +121,7 @@ export function startProvider(port) {
       if (action === "get_series_categories") return res.end(JSON.stringify(seriesCats));
       if (action === "get_vod_streams") {
         const cat = u.searchParams.get("category_id");
-        if (cat === "99") return writeBig(res);
+        if (GENERATED[cat]) return writeBig(res, GENERATED[cat]);
         return res.end(JSON.stringify(films.filter((f) => !cat || f.category_id === cat)));
       }
       if (action === "get_series") {
