@@ -2,6 +2,10 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- Films & series from Xtream Codes playlists, off by default. A playlist's Overview has a Films & series card with a switch, how many categories are shown, and a picker with Films and Series tabs. New categories start hidden, so nothing reaches a TV until you show it; show or hide all matching a search. Each player has its own switch too, on the playlist's Players tab. TVs get the lists and details from the provider; every play is a redirect to the provider, so video never passes through TV Tender. Plays show up as "Film: …" or "Series: …", and count toward streams in use. Plain M3U playlists are unchanged.
+
 ## 0.8.3 (2026-12-05)
 
 - Installer: two questions instead of "a domain for HTTPS?": where this server is (home network or VPS) and where your IPTV players are (only at home, other homes over HTTPS, other homes over Tailscale, or your own reverse proxy). It then checks that setup (the domain points here and isn't behind Cloudflare's orange cloud, ports are free, Tailscale is connected), waits for the HTTPS certificate and explains what to check if it can't get one, and prints what to type into each TV plus a short to-do list. A home server with HTTPS also gets the local address for TVs in the house. `--reconfigure` asks again later and keeps secrets and data. `SERVER=` and `PLAYERS=` skip the questions; `DOMAIN=` on its own works as before. New guide: [docs/setups.md](docs/setups.md).
