@@ -4,7 +4,7 @@ What changed in each release. Updating: run the installer again (see the README)
 
 ## Unreleased
 
-- Films & series from Xtream Codes playlists, off by default. A playlist's Overview has a Films & series card with a switch, how many categories are shown, and a picker with Films and Series tabs. New categories start hidden, so nothing reaches a TV until you show it; show or hide all matching a search. Each player has its own switch too, on the playlist's Players tab. TVs get the lists and details from the provider; every play is a redirect to the provider, so video never passes through TV Tender. Plays show up as "Film: …" or "Series: …", and count toward streams in use. Plain M3U playlists are unchanged.
+- Films & series from Xtream Codes playlists, off by default. A playlist's Overview has a Films & series card with a switch, how many categories are shown, and a picker with Films and Series tabs. New categories start hidden, so nothing reaches a TV until you show it; show or hide all matching a search. Each player has its own switch too, on the playlist's Players tab. TVs get the lists and details from the provider; every play is a redirect to the provider, so video never passes through TV Tender. Plays show up as "Film: …" or "Series: …", and count toward streams in use. The provider's login is kept out of error and sync messages. Plain M3U playlists are unchanged.
 
 ## 0.8.6 (2026-12-08)
 
