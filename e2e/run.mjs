@@ -115,6 +115,7 @@ ${boot}`);
     phone: process.env.E2E_PHONE === "1",
     channel: browser === "chromium" ? undefined : browser,
     appLog: () => appLog,
+    appPid: app.pid, // the films memory check reads the app's resident memory from /proc
     setupCode,
     admin: ADMIN,
   });
