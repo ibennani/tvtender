@@ -97,11 +97,36 @@ export async function vodCategoryJson(ctx: PlayerContext, kind: VodKind) {
   return rows.map((c) => ({ category_id: c.extId, category_name: c.name, parent_id: 0 }));
 }
 
+/** With at most this many shown categories, a list is asked for one category at a time (constant, easy to change). */
+const PER_CATEGORY_MAX = 10;
+
 /**
- * A films or series list (get_vod_streams / get_series) for one shown category, or for all of them when
- * no category is asked for. The provider's list is first downloaded to a temporary file, then read item
- * by item and written out with only the items in shown categories, so memory stays flat on a list of
- * 100k+ titles. A provider that can't be reached gives an empty list, as before.
+ * The items of each provider request in turn. Each list is downloaded to a file in `dir` and read item by item,
+ * and the file is deleted once read. A request that fails is logged and skipped, so one bad category doesn't
+ * empty the others.
+ */
+async function* providerItems(source: SourceWithUrls, requests: Record<string, string>[], dir: string) {
+  for (const [n, params] of requests.entries()) {
+    const path = join(dir, `list-${n}.json`);
+    try {
+      await downloadProviderList(source, params, path);
+    } catch (err) {
+      console.error("[vod]", params.action, safeProviderError(err, source));
+      continue;
+    }
+    try {
+      yield* listItems<Record<string, unknown>>(path);
+    } finally {
+      await rm(path, { force: true });
+    }
+  }
+}
+
+/**
+ * A films or series list (get_vod_streams / get_series) for one shown category, for each shown category when
+ * there are only a few, or for all of them otherwise. Each provider list is read item by item and written out
+ * with only the items in shown categories, so memory stays flat on a list of 100k+ titles. A provider that
+ * can't be reached gives an empty list, as before.
  */
 export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action: string, categoryId: string | null): Promise<Response> {
   const json = (body: string) => new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
@@ -112,21 +137,21 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
   if (!allowed.size) return json("[]");
   if (categoryId != null && !allowed.has(categoryId)) return json("[]");
 
+  // One request for the category asked for; with a few shown categories, one request per category (a TV
+  // that shows a handful pulls only those, not the whole list on every refresh); otherwise one request for all.
+  const requests: Record<string, string>[] =
+    categoryId != null
+      ? [{ action, category_id: categoryId }]
+      : allowed.size <= PER_CATEGORY_MAX
+        ? [...allowed].map((category_id) => ({ action, category_id }))
+        : [{ action }];
   const dir = await mkdtemp(join(tmpdir(), "vod-"));
-  const path = join(dir, "list.json");
   const cleanup = async (items?: AsyncGenerator<unknown>) => {
     await items?.return(undefined).catch(() => {});
     await rm(dir, { recursive: true, force: true });
   };
-  try {
-    await downloadProviderList(ctx.source, { action, ...(categoryId != null ? { category_id: categoryId } : {}) }, path);
-  } catch (err) {
-    await cleanup();
-    console.error("[vod]", action, safeProviderError(err, ctx.source));
-    return json("[]");
-  }
 
-  const items = listItems<Record<string, unknown>>(path);
+  const items = providerItems(ctx.source, requests, dir);
   const enc = new TextEncoder();
   let opened = false;
   let written = 0;
@@ -159,7 +184,8 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
           await cleanup();
         }
       } catch (err) {
-        await cleanup();
+        // A parse error partway through: the parser and the file read must be closed too, not just the directory.
+        await cleanup(items);
         controller.error(err);
       }
     },
