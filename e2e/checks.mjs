@@ -10,7 +10,41 @@ import { chromium } from "playwright";
  *   base: the hub's URL; provider: the fake provider's URL; shotsDir: where screenshots go (ends with
  *   a path separator); channel: "chrome"/"msedge" to use an installed browser, or unset for Playwright's.
  */
-export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, channel, phone = false, appLog = () => "", appPid, setupCode, admin: firstAdmin, applier }) {
+/**
+ * The app's V8 inspector (run.mjs starts it with --inspect): `liveMb()` is the app's live heap in MB right after a
+ * full GC. Unlike RSS, that doesn't depend on what the allocator keeps, so repeated runs give the same numbers.
+ */
+async function connectInspector(port) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error("could not connect to the app's inspector"));
+  });
+  let nextId = 0;
+  const waiting = new Map();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    waiting.get(msg.id)?.(msg);
+    waiting.delete(msg.id);
+  };
+  const call = (method, params = {}) =>
+    new Promise((resolve) => {
+      const id = ++nextId;
+      waiting.set(id, resolve);
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  return {
+    async liveMb() {
+      await call("HeapProfiler.collectGarbage");
+      const r = await call("Runtime.evaluate", { expression: "process.memoryUsage().heapUsed", returnByValue: true });
+      return r.result.result.value / 1048576;
+    },
+    close: () => ws.close(),
+  };
+}
+
+export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, channel, phone = false, appLog = () => "", appPid, inspectPort, setupCode, admin: firstAdmin, applier }) {
   fs.mkdirSync(SHOTS, { recursive: true });
   const results = [];
   const problems = [];
@@ -664,12 +698,13 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(!logs.includes("username=") && !logs.includes("password="), "login parameters in the app log");
     return "lists empty, info {}, sync message and app log without the login or server address";
   });
-  await step("A list of 150,000 films streams through the hub at flat memory (memory added is about the same as for 15,000)", async () => {
-    if (!appPid || !fs.existsSync(`/proc/${appPid}/status`)) return "skipped (needs Linux /proc to read the app's memory)";
-    const rssMb = () => Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${appPid}/status`, "utf8"))[1]) / 1024;
-    // Streams a generated list through the hub and returns (peak app memory - memory before), in MB.
+  await step("Films and series stream through the hub at flat memory: 150,000 films and 50,000 series add under 10 MB of live heap", async () => {
+    if (!inspectPort) return "skipped (needs the app's inspector)";
+    const inspector = await connectInspector(inspectPort);
+    // Streams a generated list through the hub. Returns the most live heap the app held above its level before the
+    // request, in MB, and the size of the list's JSON (what holding the whole list would cost, roughly).
     async function growthFor(categoryId, count, action = "get_vod_streams") {
-      const before = rssMb();
+      const before = await inspector.liveMb();
       const res = await fetch(`${B}/player_api.php?${tvq()}&action=${action}&category_id=${categoryId}`);
       expect(res.ok, `list ${categoryId} HTTP ${res.status}`);
       const reader = res.body.getReader();
@@ -679,12 +714,13 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value);
-        if (n % 8 === 0) peak = Math.max(peak, rssMb());
+        if (n % 32 === 0) peak = Math.max(peak, await inspector.liveMb());
       }
-      peak = Math.max(peak, rssMb());
-      const items = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      peak = Math.max(peak, await inspector.liveMb());
+      const body = Buffer.concat(chunks);
+      const items = JSON.parse(body.toString("utf8"));
       expect(items.length === count, `list ${categoryId} has ${items.length} items, expected ${count}`);
-      return peak - before;
+      return { growth: peak - before, mb: body.length / 1048576 };
     }
     // Show the small list on the picker for the duration of the check; hidden again afterwards.
     const showFilms = async (name, hide, kind = "films") => {
@@ -692,17 +728,29 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Hide" : "Show"}")`).click();
       await until(async () => (await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Show" : "Hide"}")`).count()) === 1, `${name} not ${hide ? "hidden" : "shown"}`);
     };
-    // Series: a 50,000-series list (category 23) streamed through get_series, shown for the check like the films.
-    await showFilms("US| MOVIES SMALL", false);
-    await showFilms("US| SERIES HUGE", false, "series");
-    const small = await growthFor("98", 15000);
-    const big = await growthFor("99", 150000);
-    const series = await growthFor("23", 50000, "get_series");
-    await showFilms("US| SERIES HUGE", true, "series");
-    await showFilms("US| MOVIES SMALL", true);
-    expect(big - small < 30, `150,000 films added ${big.toFixed(0)} MB, 15,000 added ${small.toFixed(0)} MB: memory grows with the list`);
-    expect(series - small < 30, `50,000 series added ${series.toFixed(0)} MB, 15,000 films added ${small.toFixed(0)} MB: memory grows with the list`);
-    return `150,000 films +${big.toFixed(0)} MB; 50,000 series +${series.toFixed(0)} MB; 15,000 films +${small.toFixed(0)} MB`;
+    const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    try {
+      await showFilms("US| MOVIES SMALL", false);
+      await showFilms("US| SERIES HUGE", false, "series");
+      await growthFor("98", 15000); // warm-up: the first request loads the route, which is not measured
+      const runs = { small: [], big: [], series: [] };
+      for (let i = 0; i < 3; i++) {
+        runs.small.push((await growthFor("98", 15000)).growth);
+        runs.big.push(await growthFor("99", 150000));
+        runs.series.push(await growthFor("23", 50000, "get_series"));
+      }
+      const small = median(runs.small);
+      const big = median(runs.big.map((r) => r.growth));
+      const series = median(runs.series.map((r) => r.growth));
+      const limit = 10;
+      expect(big < limit, `150,000 films added ${big.toFixed(1)} MB of live heap (median of 3, limit ${limit} MB)`);
+      expect(series < limit, `50,000 series added ${series.toFixed(1)} MB of live heap (median of 3, limit ${limit} MB)`);
+      return `median of 3: 150,000 films +${big.toFixed(1)} MB (list ${runs.big[0].mb.toFixed(0)} MB of JSON); 50,000 series +${series.toFixed(1)} MB; 15,000 films +${small.toFixed(1)} MB`;
+    } finally {
+      await showFilms("US| SERIES HUGE", true, "series").catch(() => {});
+      await showFilms("US| MOVIES SMALL", true).catch(() => {});
+      inspector.close();
+    }
   });
   await step("Per-TV switch: off hides films and series from that TV at once; on brings them back", async () => {
     await livingVod(false);
