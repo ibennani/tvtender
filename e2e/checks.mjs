@@ -391,6 +391,71 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await shot("05-people");
     return `${living.username} @ ${living.server}`;
   });
+  await step("Copy buttons on the login details: one per field, Copied and 'Name copied' announced, clipboard gets the value", async () => {
+    const row = playerRow("Mom", "Living room");
+    const copy = (name) => row.getByRole("button", { name: `Copy ${name}`, exact: true });
+    const status = () => row.locator('[role="status"]').allTextContents();
+    await row.locator("summary", { hasText: "M3U and EPG links" }).click();
+    for (const name of ["Server", "Username", "Password", "M3U playlist", "EPG (XMLTV)"]) {
+      expect((await copy(name).count()) === 1, `no "Copy ${name}" button`);
+    }
+    // The label is tied to its input by id, so the input is found by its field label.
+    expect((await row.getByLabel("Username", { exact: true }).inputValue()) === living.username, "label isn't linked to its input");
+    await admin.grantPermissions(["clipboard-read", "clipboard-write"], { origin: B });
+    await row.screenshot({ path: `${SHOTS}05f-copy-before.png` });
+    await copy("Username").click();
+    await until(async () => (await copy("Username").textContent()).trim() === "Copied", "button didn't say Copied");
+    await until(async () => (await status()).includes("Username copied"), `live region: ${JSON.stringify(await status())}`);
+    expect((await page.evaluate(() => navigator.clipboard.readText())) === living.username, "clipboard doesn't hold the username");
+    await row.screenshot({ path: `${SHOTS}05f-copy-after.png` });
+    // The password is copied, but only its label is announced: the value must never reach the live region.
+    await copy("Password").click();
+    await until(async () => (await status()).includes("Password copied"), `live region: ${JSON.stringify(await status())}`);
+    expect(!(await status()).some((t) => t.includes(living.password)), "live region contains the password");
+    expect((await page.evaluate(() => navigator.clipboard.readText())) === living.password, "clipboard doesn't hold the password");
+    await copy("M3U playlist").click();
+    await until(async () => (await status()).includes("M3U playlist copied"), "no M3U playlist announcement");
+    expect((await page.evaluate(() => navigator.clipboard.readText())).includes(`/get.php?username=${living.username}`), "clipboard doesn't hold the M3U link");
+    await row.locator("summary", { hasText: "M3U and EPG links" }).click();
+    return "5 buttons with their aria-labels; Copied; live region 'Name copied'; clipboard holds the value, not the password text";
+  });
+  await step("Copy buttons without the clipboard API (plain http at home): selection fallback, then the Ctrl+C message", async () => {
+    // TV Tender is often reached at http://<lan-ip>, where navigator.clipboard is missing. Force that here:
+    // isSecureContext false makes the app take the fallback; a missing execCommand makes it take the last one.
+    const openFallback = async (init) => {
+      const p = await admin.newPage();
+      watch(p, "fallback");
+      await p.addInitScript(init);
+      await p.goto(`${B}/admin/users`);
+      const r = p.locator("section.card", { has: p.locator("h2", { hasText: /^Mom$/ }) })
+        .locator(".player-row", { has: p.locator("strong", { hasText: /^Living room$/ }) });
+      await r.locator('button[aria-label^="Login and details"]').click();
+      await r.locator("summary", { hasText: "M3U and EPG links" }).click();
+      return { p, r, copy: (name) => r.getByRole("button", { name: `Copy ${name}`, exact: true }) };
+    };
+    const noSecure = 'Object.defineProperty(window, "isSecureContext", { get: () => false });';
+    // 1) The selection fallback copies: execCommand("copy") succeeds, the button says Copied, focus stays on the button.
+    const a = await openFallback(noSecure);
+    await a.copy("Username").click();
+    await until(async () => (await a.copy("Username").textContent()).trim() === "Copied", "no Copied on the fallback");
+    expect((await a.r.locator('[role="status"]').allTextContents()).includes("Username copied"), "no 'Username copied' announcement");
+    expect((await a.p.evaluate(() => navigator.clipboard.readText())) === living.username, "fallback didn't put the username on the clipboard");
+    expect((await a.p.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Copy Username", "focus moved away from the button");
+    await a.p.close();
+    // 2) Both fallbacks refused: the value's input is selected and the user is asked to press Ctrl+C.
+    const b = await openFallback(`${noSecure} document.execCommand = () => false;`);
+    await b.copy("Password").click();
+    await until(async () => (await b.r.locator('[role="status"]').allTextContents()).includes("Press Ctrl+C to copy"), "no Ctrl+C message");
+    expect((await b.copy("Password").textContent()).trim() === "Copy", "button changed although nothing was copied");
+    const sel = await b.p.evaluate(() => {
+      const el = document.activeElement;
+      return el instanceof HTMLInputElement ? { value: el.value, all: el.selectionStart === 0 && el.selectionEnd === el.value.length } : null;
+    });
+    expect(sel && sel.all && sel.value === living.password, `password input not selected: ${JSON.stringify(sel && { all: sel.all })}`);
+    expect(!(await b.r.locator('[role="status"]').allTextContents()).some((t) => t.includes(living.password)), "live region contains the password");
+    await b.p.close();
+    return "fallback copies and keeps focus; when both fail the input is selected and 'Press Ctrl+C to copy' is shown";
+  });
   await step("Switch Bedroom to unassigned Bob provider with the dropdown (auto-save)", async () => {
     await Promise.all([
       page.waitForURL(/ok=movedClaimed/),
