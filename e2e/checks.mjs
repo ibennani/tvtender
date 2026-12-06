@@ -697,17 +697,20 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     const { username: u, password: p } = living;
     const movie = await tvPlay(`/movie/${u}/${p}/5001.mkv`);
     expect(movie.status() === 302 && (movie.headers()["location"] ?? "").startsWith(`${PROV}/movie/alice/pw1/5001.mkv`), `shown film -> ${movie.status()}`);
+    // The start is written in the background, and the page shows only the player's last channel. Wait for the
+    // film's start to show before the episode plays: a later start replaces it, and which of the two background
+    // writes lands last is a race. The hidden, unknown and bad-login requests below are refused before any start
+    // is recorded, so nothing after this wait can replace it.
+    await until(async () => {
+      await page.goto(`${B}/admin/sources/${alice}`);
+      return (await page.locator("main").innerText()).includes("Film: Action Film");
+    }, "play not recorded as Film: Action Film", 15_000);
     expect((await tvPlay(`/movie/${u}/${p}/5002.mkv`)).status() === 404, "hidden film played");
     const ep = await tvPlay(`/series/${u}/${p}/9001.mkv`);
     expect(ep.status() === 302 && (ep.headers()["location"] ?? "").startsWith(`${PROV}/series/alice/pw1/9001.mkv`), `shown episode -> ${ep.status()}`);
     expect((await tvPlay(`/series/${u}/${p}/9101.mkv`)).status() === 404, "episode of a hidden series played");
     expect((await tvPlay(`/movie/${u}/${p}/7777.mkv`)).status() === 404, "unknown film played");
     expect((await tvPlay(`/movie/${u}/wrong/5001.mkv`)).status() === 401, "bad password not refused");
-    // The start is written in the background: the playlist page shows it as the player's last channel.
-    await until(async () => {
-      await page.goto(`${B}/admin/sources/${alice}`);
-      return (await page.locator("main").innerText()).includes("Film: Action Film");
-    }, "play not recorded as Film: Action Film", 15_000);
     return "302 for shown, 404 for hidden and unknown, 401 bad login; start recorded";
   });
   await step("Provider fails on films and series: the TV's answers, the sync message and the app's log keep the provider's login and server address out", async () => {
