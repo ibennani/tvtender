@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { applyPendingFixes } from "./carry-fixes";
 import { relinkLists } from "./channel-list";
 import { afterSyncTvIds } from "./tv-ids";
+import { removeStaleVodCategories, syncVodCategories, type VodSyncResult } from "./vod";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptSecret, encryptSecret } from "./crypto";
@@ -206,7 +207,15 @@ async function upsertChannels(sourceId: string, rows: ChannelRow[], ids: IdState
       "streamUrlEnc" = EXCLUDED."streamUrlEnc", "lastSeenAt" = now()`;
 }
 
-type SyncResult = { channels: number; categories: number; skipped: number; note?: string; created: Set<number> };
+type SyncResult = {
+  channels: number;
+  categories: number;
+  skipped: number;
+  note?: string;
+  created: Set<number>;
+  /** Xtream only: the film and series categories that were read. */
+  vod?: VodSyncResult;
+};
 
 const norm = (s: string | null | undefined) =>
   (s ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -323,6 +332,8 @@ async function syncXtream(sourceId: string, source: SourceWithUrls, progress: (n
     catRows.push({ ext, name: String(c.category_name ?? ext).slice(0, 300), order: i });
   });
   const { catIdByExt, skipped: skippedCats } = await upsertCategories(sourceId, catRows);
+  // Film and series categories: a short list each, read on every full sync. Hidden until an admin shows them.
+  const vod = await syncVodCategories(sourceId, source);
   const counter = categoryCounter();
   let skipped = 0;
 
@@ -368,7 +379,7 @@ async function syncXtream(sourceId: string, source: SourceWithUrls, progress: (n
   });
   await flush();
   await counter.save(sourceId);
-  return { channels: written, categories: catRows.length, skipped, created: ids.created };
+  return { channels: written, categories: catRows.length, skipped, created: ids.created, vod };
 }
 
 // ---------- M3U ----------
@@ -481,6 +492,7 @@ export async function syncChannels(sourceId: string): Promise<void> {
     const link = await relinkChannels(sourceId, startedAt, r.created);
     const removedChannels = await db.channel.deleteMany({ where: { sourceId, lastSeenAt: { lt: startedAt } } });
     const removedCategories = await db.category.deleteMany({ where: { sourceId, lastSeenAt: { lt: startedAt } } });
+    const removedVodCategories = await removeStaleVodCategories(sourceId, r.vod?.kinds ?? [], startedAt);
     const carried = await applyPendingFixes(sourceId).catch((err) => (console.error("[fixes]", err), null));
     // Players' own lists: channels that came back, or a list waiting for this playlist's channels after a move.
     await relinkLists(sourceId).catch((err) => console.error("[lists]", err));
@@ -494,12 +506,14 @@ export async function syncChannels(sourceId: string): Promise<void> {
       skipped: r.skipped,
       removedChannels: removedChannels.count,
       removedCategories: removedCategories.count,
+      removedVodCategories,
       relinked: link.relinked,
       ambiguous: link.ambiguous.slice(0, 50),
       seconds: Math.round((Date.now() - t0) / 100) / 10,
     };
     const notes = [
       r.note,
+      ...(r.vod?.problems ?? []),
       r.skipped ? `skipped ${r.skipped.toLocaleString()} in categories not imported` : null,
       carriedTotal ? `copied ${carriedTotal.toLocaleString()} fixes from the previous playlist` : null,
       link.relinked ? `re-linked ${link.relinked.toLocaleString()} channels the provider re-numbered` : null,
