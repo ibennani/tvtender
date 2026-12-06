@@ -564,9 +564,9 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Show")').click();
     await until(async () => (await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Hide")').count()) === 1, "series not shown");
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
-    expect((await text()).includes("Films 2 of 3 shown"), "tab count isn't 2 of 3");
+    expect((await text()).includes("Films 2 of 4 shown"), "tab count isn't 2 of 4");
     await shot("vod-picker");
-    return "2 of 3 films, 1 of 2 series shown";
+    return "2 of 4 films, 1 of 2 series shown";
   });
   await step("Picker search: show matching, then hide matching (one kind at a time)", async () => {
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("UK| MOVIES")}`);
@@ -615,27 +615,40 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     }, "play not recorded as Film: Action Film", 15_000);
     return "302 for shown, 404 for hidden and unknown, 401 bad login; start recorded";
   });
-  await step("A list of 150,000 films streams through the hub at flat memory", async () => {
+  await step("A list of 150,000 films streams through the hub at flat memory (memory added is about the same as for 15,000)", async () => {
     if (!appPid || !fs.existsSync(`/proc/${appPid}/status`)) return "skipped (needs Linux /proc to read the app's memory)";
     const rssMb = () => Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${appPid}/status`, "utf8"))[1]) / 1024;
-    const before = rssMb();
-    const res = await fetch(`${B}/player_api.php?${tvq()}&action=get_vod_streams&category_id=99`);
-    expect(res.ok, `big list HTTP ${res.status}`);
-    const reader = res.body.getReader();
-    const chunks = [];
-    let peak = before;
-    for (let n = 0; ; n++) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      if (n % 8 === 0) peak = Math.max(peak, rssMb());
+    // Streams a generated list through the hub and returns (peak app memory - memory before), in MB.
+    async function growthFor(categoryId, count) {
+      const before = rssMb();
+      const res = await fetch(`${B}/player_api.php?${tvq()}&action=get_vod_streams&category_id=${categoryId}`);
+      expect(res.ok, `list ${categoryId} HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const chunks = [];
+      let peak = before;
+      for (let n = 0; ; n++) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        if (n % 8 === 0) peak = Math.max(peak, rssMb());
+      }
+      peak = Math.max(peak, rssMb());
+      const items = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      expect(items.length === count, `list ${categoryId} has ${items.length} films, expected ${count}`);
+      return peak - before;
     }
-    peak = Math.max(peak, rssMb());
-    const items = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    expect(items.length === 150000, `big list has ${items.length} films`);
-    const growth = peak - before;
-    expect(growth < 60, `app memory grew ${growth.toFixed(0)} MB while streaming`);
-    return `150,000 films, app memory up ${growth.toFixed(0)} MB at peak`;
+    // Show the small list on the picker for the duration of the check; hidden again afterwards.
+    const showFilms = async (name, hide) => {
+      await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
+      await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Hide" : "Show"}")`).click();
+      await until(async () => (await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Show" : "Hide"}")`).count()) === 1, `${name} not ${hide ? "hidden" : "shown"}`);
+    };
+    await showFilms("US| MOVIES SMALL", false);
+    const small = await growthFor("98", 15000);
+    const big = await growthFor("99", 150000);
+    await showFilms("US| MOVIES SMALL", true);
+    expect(big - small < 30, `150,000 films added ${big.toFixed(0)} MB, 15,000 added ${small.toFixed(0)} MB: memory grows with the list`);
+    return `150,000 films +${big.toFixed(0)} MB; 15,000 films +${small.toFixed(0)} MB`;
   });
   await step("Per-TV switch: off hides films and series from that TV at once; on brings them back", async () => {
     await livingVod(false);
