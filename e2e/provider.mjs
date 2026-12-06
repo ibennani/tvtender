@@ -28,13 +28,18 @@ const carolChans = [
 ];
 
 // Films & series: film categories 11 and 12 (a few titles each), series 21 and 22, and categories 98 and 99 with
-// generated lists of 15,000 and 150,000 films, streamed, for the flat-memory check. Titles carry a direct_source link the
+// generated lists of 15,000 and 186,000 films, streamed, for the flat-memory check. Titles carry a direct_source link the
 // hub must blank out. Episodes of series 6001 are 9001 (category 21); of 6002, 9101 (category 22).
+// Categories 301-310 are empty and hidden by default: showing more than ten makes the hub ask for the whole list
+// rather than one call per category. Category 78 is a list that breaks off mid-way (not valid JSON).
+const EMPTY_EXTRA = Array.from({ length: 10 }, (_, i) => ({ category_id: String(301 + i), category_name: `US| MOVIES EXTRA ${i + 1}` }));
 const vodCats = [
   { category_id: "11", category_name: "US| MOVIES ACTION" },
   { category_id: "12", category_name: "UK| MOVIES DRAMA" },
   { category_id: "98", category_name: "US| MOVIES SMALL" },
   { category_id: "99", category_name: "US| MOVIES BIG" },
+  { category_id: "78", category_name: "US| MOVIES BROKEN" },
+  ...EMPTY_EXTRA,
 ];
 const seriesCats = [
   { category_id: "21", category_name: "US| SERIES DRAMA" },
@@ -42,7 +47,7 @@ const seriesCats = [
   { category_id: "23", category_name: "US| SERIES HUGE" },
 ];
 // Generated lists for the memory check: a small one (98) and a big one (99) to compare how much memory each adds.
-const GENERATED = { "98": 15_000, "99": 150_000 };
+const GENERATED = { "98": 15_000, "99": 186_000 };
 // A generated series list (23) of 50,000 for the series side of the memory check.
 const GENERATED_SERIES = { "23": 50_000 };
 const bigSeries = (i) => ({ num: i, name: `Generated series ${i}`, series_id: 200_000 + i, cover: "", category_id: "23", rating: "5", last_modified: "0" });
@@ -57,7 +62,11 @@ const shows = [
   { name: "Show Two", series_id: 6002, category_id: "22", episode: { id: "9101", title: "Opening" } },
 ];
 const seriesRow = (s) => ({ num: 0, name: s.name, series_id: s.series_id, cover: "", category_id: s.category_id, rating: "7", last_modified: "0" });
-const bigFilm = (i) => ({ num: i, name: `Generated film ${i}`, stream_id: 100_000 + i, stream_icon: "", rating: "5", added: "0", category_id: "99", container_extension: "mkv", direct_source: "" });
+// About 390 bytes of JSON a title, so 186,000 titles are about 73 MB, like a big provider's list. The plot is padding.
+const bigFilm = (i) => ({ num: i, name: `Generated film ${i}`, stream_id: 100_000 + i, stream_icon: "", rating: "5", added: "0", category_id: "99", container_extension: "mkv", direct_source: "", plot: "x".repeat(180) });
+// Every list request the hub makes, as "action:category" ("*" when no category was asked for). Read and cleared by
+// GET /__lists, so a check can see what the provider was asked for and by whom.
+let listLog = [];
 // Streams a generated films list in ~64 kB pieces, waiting for the socket to drain, so the provider never holds it.
 async function writeBig(res, count, make = bigFilm) {
   let piece = "[";
@@ -131,11 +140,14 @@ export function startProvider(port) {
       if (action === "get_series_categories") return res.end(JSON.stringify(seriesCats));
       if (action === "get_vod_streams") {
         const cat = u.searchParams.get("category_id");
+        listLog.push(`get_vod_streams:${cat ?? "*"}`);
+        if (cat === "78") { res.write(`[{"stream_id":7801,"name":"Broken 1","category_id":"78"},{"stream_id":7802,"name":"Broken 2","category_id":"78"},{"stream_id":78`); return res.end(); }
         if (GENERATED[cat]) return writeBig(res, GENERATED[cat]);
         return res.end(JSON.stringify(films.filter((f) => !cat || f.category_id === cat)));
       }
       if (action === "get_series") {
         const cat = u.searchParams.get("category_id");
+        listLog.push(`get_series:${cat ?? "*"}`);
         if (GENERATED_SERIES[cat]) return writeBig(res, GENERATED_SERIES[cat], bigSeries);
         return res.end(JSON.stringify(shows.filter((s) => !cat || s.category_id === cat).map(seriesRow)));
       }
@@ -170,6 +182,12 @@ export function startProvider(port) {
     if (u.pathname === "/__fail") {
       vodFails = u.searchParams.get("on") === "1";
       return res.end("ok");
+    }
+    if (u.pathname === "/__lists") {
+      const out = listLog;
+      if (u.searchParams.get("clear")) listLog = [];
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify(out));
     }
     if (u.pathname === "/__drop") {
       dropped.add(u.searchParams.get("ch"));

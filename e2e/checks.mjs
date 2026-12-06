@@ -3,6 +3,7 @@
 // fake provider. Each step records PASS/FAIL and carries on; page errors, console errors and
 // 5xx/404 responses seen along the way are collected too.
 import fs from "node:fs";
+import os from "node:os";
 import { chromium } from "playwright";
 
 /**
@@ -10,41 +11,7 @@ import { chromium } from "playwright";
  *   base: the hub's URL; provider: the fake provider's URL; shotsDir: where screenshots go (ends with
  *   a path separator); channel: "chrome"/"msedge" to use an installed browser, or unset for Playwright's.
  */
-/**
- * The app's V8 inspector (run.mjs starts it with --inspect): `liveMb()` is the app's live heap in MB right after a
- * full GC. Unlike RSS, that doesn't depend on what the allocator keeps, so repeated runs give the same numbers.
- */
-async function connectInspector(port) {
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error("could not connect to the app's inspector"));
-  });
-  let nextId = 0;
-  const waiting = new Map();
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    waiting.get(msg.id)?.(msg);
-    waiting.delete(msg.id);
-  };
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = ++nextId;
-      waiting.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  return {
-    async liveMb() {
-      await call("HeapProfiler.collectGarbage");
-      const r = await call("Runtime.evaluate", { expression: "process.memoryUsage().heapUsed", returnByValue: true });
-      return r.result.result.value / 1048576;
-    },
-    close: () => ws.close(),
-  };
-}
-
-export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, channel, phone = false, appLog = () => "", appPid, inspectPort, setupCode, admin: firstAdmin, applier }) {
+export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, channel, phone = false, appLog = () => "", appPid, restartApp, setupCode, admin: firstAdmin, applier }) {
   fs.mkdirSync(SHOTS, { recursive: true });
   const results = [];
   const problems = [];
@@ -555,6 +522,24 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   const tvq = () => `username=${living.username}&password=${living.password}`;
   const tvJson = async (action, extra = "") => (await admin.request.get(`${B}/player_api.php?${tvq()}&action=${action}${extra}`)).json();
   const tvPlay = (path) => admin.request.get(`${B}${path}`, { maxRedirects: 0 });
+  // The fake provider's log of list requests ("get_vod_streams:11", "get_series:*", …); `clear` empties it after reading.
+  const providerLists = async (clear = false) => (await fetch(`${PROV}/__lists${clear ? "?clear=1" : ""}`)).json();
+  // Reads a TV's answer without keeping it. Returns its status, the bytes read, and the error if reading broke off.
+  async function drain(path) {
+    const res = await fetch(`${B}${path}`);
+    const reader = res.body.getReader();
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.length;
+      }
+      return { status: res.status, bytes };
+    } catch (err) {
+      return { status: res.status, bytes, error: err.message };
+    }
+  }
   const names = (list) => list.map((c) => c.category_name).sort();
   const playlistVod = async (on) => {
     await page.goto(`${B}/admin/sources/${alice}`);
@@ -588,7 +573,12 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await livingVod(true);
     expect((await tvJson("get_vod_categories")).length === 0, "a hidden category was offered");
     expect((await tvJson("get_series_categories")).length === 0, "a hidden series category was offered");
-    return "on for playlist and TV, all categories hidden";
+    await providerLists(true);
+    expect(JSON.stringify(await tvJson("get_vod_streams")) === "[]", "films answered with nothing shown");
+    expect(JSON.stringify(await tvJson("get_series")) === "[]", "series answered with nothing shown");
+    const asked = await providerLists(true);
+    expect(asked.length === 0, `the provider was asked for a list with nothing shown: ${asked.join(", ")}`);
+    return "on for playlist and TV, all categories hidden; no provider list request";
   });
   await step("Picker: show action films, the big list and an action series; the other categories stay hidden", async () => {
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
@@ -600,9 +590,9 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Show")').click();
     await until(async () => (await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Hide")').count()) === 1, "series not shown");
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
-    expect((await text()).includes("Films 2 of 4 shown"), "tab count isn't 2 of 4");
+    expect((await text()).includes("Films 2 of 15 shown"), "tab count isn't 2 of 15");
     await shot("vod-picker");
-    return "2 of 4 films, 1 of 2 series shown";
+    return "2 of 15 films, 1 of 3 series shown";
   });
   await step("Picker search: show matching, then hide matching (one kind at a time)", async () => {
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("UK| MOVIES")}`);
@@ -634,6 +624,75 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(Object.keys(await tvJson("get_series_info", "&series_id=6002")).length === 0, "hidden series info passed through");
     return "shown info passed, hidden empty";
   });
+  await step("Few categories shown: one provider request per shown category, not the whole list", async () => {
+    // Shown now: films 11 and 99 (99 is the 186,000-title list), series 21.
+    await providerLists(true);
+    const films = await drain(`/player_api.php?${tvq()}&action=get_vod_streams`);
+    expect(films.status === 200 && !films.error, `films HTTP ${films.status} ${films.error ?? ""}`);
+    const askedFilms = await providerLists(true);
+    expect(JSON.stringify(askedFilms) === JSON.stringify(["get_vod_streams:11", "get_vod_streams:99"]), `films asked: ${askedFilms.join(", ")}`);
+    const series = await drain(`/player_api.php?${tvq()}&action=get_series`);
+    expect(series.status === 200 && !series.error, `series HTTP ${series.status} ${series.error ?? ""}`);
+    const askedSeries = await providerLists(true);
+    expect(JSON.stringify(askedSeries) === JSON.stringify(["get_series:21"]), `series asked: ${askedSeries.join(", ")}`);
+    return "films: 2 requests (11, 99); series: 1 request (21); no whole-list request";
+  });
+  await step("More than ten shown: one request for the whole list, filtered to the shown categories", async () => {
+    await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("US| MOVIES EXTRA")}`);
+    await page.locator('button:has-text("Show matching")').click();
+    await until(async () => (await text()).includes("10 film categories shown."), "bulk show of ten notice missing");
+    try {
+      await providerLists(true);
+      const body = await tvJson("get_vod_streams");
+      expect(JSON.stringify(body.map((f) => f.stream_id)) === "[5001,5003]", `whole-list answer: ${JSON.stringify(body.map((f) => f.stream_id))}`);
+      const asked = await providerLists(true);
+      expect(JSON.stringify(asked) === JSON.stringify(["get_vod_streams:*"]), `asked: ${asked.join(", ")}`);
+      return "one whole-list request; only shown titles answered";
+    } finally {
+      await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("US| MOVIES EXTRA")}`);
+      await page.locator('button:has-text("Hide matching")').click();
+      await until(async () => (await text()).includes("10 film categories hidden."), "bulk hide of ten notice missing");
+    }
+  });
+  await step("A list that breaks off mid-way fails for the TV, and no temporary file or open file is left behind", async () => {
+    await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("US| MOVIES BROKEN")}`);
+    await page.locator('button:has-text("Show matching")').click();
+    await until(async () => (await text()).includes("1 film category shown."), "bulk show notice missing");
+    try {
+      const res = await fetch(`${B}/player_api.php?${tvq()}&action=get_vod_streams&category_id=78`);
+      const reader = res.body.getReader();
+      let read = "complete";
+      try {
+        for (;;) if ((await reader.read()).done) break;
+      } catch {
+        read = "broke off";
+      }
+      expect(read === "broke off", "a broken list reached the TV as if it were complete");
+      await new Promise((r) => setTimeout(r, 500));
+      const pid = appPid();
+      const openFiles = fs.readdirSync(`/proc/${pid}/fd`).map((fd) => { try { return fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { return ""; } });
+      const leftFd = openFiles.filter((f) => /\/vod-[^/]*\/list-\d+\.json$/.test(f));
+      expect(leftFd.length === 0, `still open: ${leftFd.join(", ")}`);
+      const leftDirs = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("vod-"));
+      expect(leftDirs.length === 0, `temporary directories left: ${leftDirs.join(", ")}`);
+      return "the answer broke off; file, parser and directory closed";
+    } finally {
+      await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("US| MOVIES BROKEN")}`);
+      await page.locator('button:has-text("Hide matching")').click();
+      await until(async () => (await text()).includes("1 film category hidden."), "bulk hide notice missing");
+    }
+  });
+  await step("Episodes play after a restart without opening their series again; a hidden series still answers 404", async () => {
+    // Opening a series in the app is what teaches the hub its episodes; the restart then has to keep them.
+    await tvJson("get_series_info", "&series_id=6001");
+    await tvJson("get_series_info", "&series_id=6002");
+    await restartApp();
+    const shown = await tvPlay(`/series/${living.username}/${living.password}/9001.mkv`);
+    expect(shown.status() === 302 && (shown.headers()["location"] ?? "").startsWith(`${PROV}/series/alice/pw1/9001.mkv`), `shown episode after restart -> ${shown.status()}`);
+    expect((await tvPlay(`/series/${living.username}/${living.password}/9101.mkv`)).status() === 404, "hidden series episode played");
+    return "shown episode 302 after the restart; hidden episode 404";
+  });
+
   await step("Plays: shown films and episodes redirect to the provider; hidden or unknown ones are 404; bad login 401", async () => {
     const { username: u, password: p } = living;
     const movie = await tvPlay(`/movie/${u}/${p}/5001.mkv`);
@@ -698,29 +757,29 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(!logs.includes("username=") && !logs.includes("password="), "login parameters in the app log");
     return "lists empty, info {}, sync message and app log without the login or server address";
   });
-  await step("Films and series stream through the hub at flat memory: 150,000 films and 50,000 series add under 10 MB of live heap", async () => {
-    if (!inspectPort) return "skipped (needs the app's inspector)";
-    const inspector = await connectInspector(inspectPort);
-    // Streams a generated list through the hub. Returns the most live heap the app held above its level before the
-    // request, in MB, and the size of the list's JSON (what holding the whole list would cost, roughly).
-    async function growthFor(categoryId, count, action = "get_vod_streams") {
-      const before = await inspector.liveMb();
+  await step("Films and series stream through the hub under the 448 MB cap: 186,000 films and 50,000 series", async () => {
+    // The app's peak resident memory (VmHWM) during one request, which is what a container's memory limit counts. The
+    // peak is reset just before the request, so `growth` is what the request needed on top of the level before it.
+    // (The JS heap doesn't show buffers or the allocator's own pages, so a buffered answer passed it.)
+    const pid = appPid();
+    const procKb = (key) => Number(new RegExp(`^${key}:\\s+(\\d+) kB`, "m").exec(fs.readFileSync(`/proc/${pid}/status`, "utf8"))[1]) / 1024;
+    async function peakFor(categoryId, count, action = "get_vod_streams") {
+      const before = procKb("VmRSS");
+      fs.writeFileSync(`/proc/${pid}/clear_refs`, "5");
       const res = await fetch(`${B}/player_api.php?${tvq()}&action=${action}&category_id=${categoryId}`);
       expect(res.ok, `list ${categoryId} HTTP ${res.status}`);
       const reader = res.body.getReader();
       const chunks = [];
-      let peak = before;
-      for (let n = 0; ; n++) {
+      for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value);
-        if (n % 32 === 0) peak = Math.max(peak, await inspector.liveMb());
       }
-      peak = Math.max(peak, await inspector.liveMb());
+      const peak = procKb("VmHWM");
       const body = Buffer.concat(chunks);
       const items = JSON.parse(body.toString("utf8"));
       expect(items.length === count, `list ${categoryId} has ${items.length} items, expected ${count}`);
-      return { growth: peak - before, mb: body.length / 1048576 };
+      return { peak, growth: peak - before, mb: body.length / 1048576 };
     }
     // Show the small list on the picker for the duration of the check; hidden again afterwards.
     const showFilms = async (name, hide, kind = "films") => {
@@ -729,27 +788,29 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await until(async () => (await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Show" : "Hide"}")`).count()) === 1, `${name} not ${hide ? "hidden" : "shown"}`);
     };
     const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const RSS_CAP_MB = 448; // install/docker-compose.yml: mem_limit 448m for the app
+    const GROWTH_LIMIT_MB = 40; // what a request may add at its peak; a whole list held in memory adds more
     try {
-      await showFilms("US| MOVIES SMALL", false);
       await showFilms("US| SERIES HUGE", false, "series");
-      await growthFor("98", 15000); // warm-up: the first request loads the route, which is not measured
-      const runs = { small: [], big: [], series: [] };
+      await showFilms("US| MOVIES SMALL", false);
+      await peakFor("98", 15000); // warm-up: the first request loads the route, which is not measured
+      const runs = { big: [], series: [] };
       for (let i = 0; i < 3; i++) {
-        runs.small.push((await growthFor("98", 15000)).growth);
-        runs.big.push(await growthFor("99", 150000));
-        runs.series.push(await growthFor("23", 50000, "get_series"));
+        runs.big.push(await peakFor("99", 186000));
+        runs.series.push(await peakFor("23", 50000, "get_series"));
       }
-      const small = median(runs.small);
-      const big = median(runs.big.map((r) => r.growth));
-      const series = median(runs.series.map((r) => r.growth));
-      const limit = 10;
-      expect(big < limit, `150,000 films added ${big.toFixed(1)} MB of live heap (median of 3, limit ${limit} MB)`);
-      expect(series < limit, `50,000 series added ${series.toFixed(1)} MB of live heap (median of 3, limit ${limit} MB)`);
-      return `median of 3: 150,000 films +${big.toFixed(1)} MB (list ${runs.big[0].mb.toFixed(0)} MB of JSON); 50,000 series +${series.toFixed(1)} MB; 15,000 films +${small.toFixed(1)} MB`;
+      const bigPeak = median(runs.big.map((r) => r.peak));
+      const bigGrowth = median(runs.big.map((r) => r.growth));
+      const serPeak = median(runs.series.map((r) => r.peak));
+      const serGrowth = median(runs.series.map((r) => r.growth));
+      expect(bigPeak < RSS_CAP_MB, `186,000 films: peak RSS ${bigPeak.toFixed(0)} MB, over the ${RSS_CAP_MB} MB cap`);
+      expect(serPeak < RSS_CAP_MB, `50,000 series: peak RSS ${serPeak.toFixed(0)} MB, over the ${RSS_CAP_MB} MB cap`);
+      expect(bigGrowth < GROWTH_LIMIT_MB, `186,000 films added ${bigGrowth.toFixed(1)} MB of peak RSS (limit ${GROWTH_LIMIT_MB} MB)`);
+      expect(serGrowth < GROWTH_LIMIT_MB, `50,000 series added ${serGrowth.toFixed(1)} MB of peak RSS (limit ${GROWTH_LIMIT_MB} MB)`);
+      return `median of 3: 186,000 films peak ${bigPeak.toFixed(0)} MB (+${bigGrowth.toFixed(1)}; list ${runs.big[0].mb.toFixed(0)} MB JSON); 50,000 series peak ${serPeak.toFixed(0)} MB (+${serGrowth.toFixed(1)})`;
     } finally {
       await showFilms("US| SERIES HUGE", true, "series").catch(() => {});
       await showFilms("US| MOVIES SMALL", true).catch(() => {});
-      inspector.close();
     }
   });
   await step("Per-TV switch: off hides films and series from that TV at once; on brings them back", async () => {
