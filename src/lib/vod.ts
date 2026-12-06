@@ -2,9 +2,13 @@
 // Titles are never kept here: the player API asks the provider for them when a TV asks, and filters the
 // answer to the categories an admin has shown. Video never goes through this server: a play is a
 // redirect to the provider, like live channels (see redirect-stream.ts).
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { VodKind } from "@prisma/client";
 import { db } from "./db";
-import { getCategories, type SourceWithUrls } from "./xtream";
+import { noStore, type PlayerContext } from "./player";
+import { downloadProviderList, getCategories, listItems, providerApiJson, type SourceWithUrls } from "./xtream";
 
 /** Provider action that lists each kind's categories. */
 const CATEGORY_ACTION: Record<VodKind, string> = {
@@ -65,4 +69,187 @@ export async function removeStaleVodCategories(sourceId: string, kinds: VodKind[
   if (!kinds.length) return 0;
   const removed = await db.vodCategory.deleteMany({ where: { sourceId, kind: { in: kinds }, lastSeenAt: { lt: startedAt } } });
   return removed.count;
+}
+
+// ---------- Player API ----------
+
+/**
+ * Films & series reach a TV only when the playlist has them on and that TV does too. Only Xtream
+ * playlists have them; a plain M3U playlist has no VOD API behind it.
+ */
+export function vodOn(ctx: { login: { vodEnabled: boolean }; source: { type: string; vodEnabled: boolean } }): boolean {
+  return ctx.source.type === "XTREAM" && ctx.source.vodEnabled && ctx.login.vodEnabled;
+}
+
+/** The categories shown for a kind. There are hundreds at most, so this is read per request. */
+async function shownCategories(sourceId: string, kind: VodKind) {
+  return db.vodCategory.findMany({
+    where: { sourceId, kind, hidden: false },
+    orderBy: { sortOrder: "asc" },
+    select: { extId: true, name: true },
+  });
+}
+
+/** get_vod_categories / get_series_categories: the shown categories, or nothing when the feature is off. */
+export async function vodCategoryJson(ctx: PlayerContext, kind: VodKind) {
+  if (!vodOn(ctx)) return [];
+  const rows = await shownCategories(ctx.source.id, kind);
+  return rows.map((c) => ({ category_id: c.extId, category_name: c.name, parent_id: 0 }));
+}
+
+/**
+ * A films or series list (get_vod_streams / get_series) for one shown category, or for all of them when
+ * no category is asked for. The provider's list is first downloaded to a temporary file, then read item
+ * by item and written out with only the items in shown categories, so memory stays flat on a list of
+ * 100k+ titles. A provider that can't be reached gives an empty list, as before.
+ */
+export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action: string, categoryId: string | null): Promise<Response> {
+  const json = (body: string) => new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
+  if (!vodOn(ctx)) return json("[]");
+  const allowed = new Set((await shownCategories(ctx.source.id, kind)).map((c) => c.extId));
+  if (categoryId != null && !allowed.has(categoryId)) return json("[]");
+
+  const dir = await mkdtemp(join(tmpdir(), "vod-"));
+  const path = join(dir, "list.json");
+  const cleanup = async (items?: AsyncGenerator<unknown>) => {
+    await items?.return(undefined).catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  };
+  try {
+    await downloadProviderList(ctx.source, { action, ...(categoryId != null ? { category_id: categoryId } : {}) }, path);
+  } catch (err) {
+    await cleanup();
+    console.error("[vod]", action, err instanceof Error ? err.message : err);
+    return json("[]");
+  }
+
+  const items = listItems<Record<string, unknown>>(path);
+  const enc = new TextEncoder();
+  let opened = false;
+  let written = 0;
+  let finished = false;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        if (!opened) {
+          controller.enqueue(enc.encode("["));
+          opened = true;
+        }
+        let batch = "";
+        for (let n = 0; n < 500 && !finished; ) {
+          const next = await items.next();
+          if (next.done) {
+            finished = true;
+            break;
+          }
+          const item = next.value;
+          if (!allowed.has(String(item.category_id))) continue;
+          // The provider's direct link would play without this server's checks, so the player gets none.
+          item.direct_source = "";
+          batch += (written++ ? "," : "") + JSON.stringify(item);
+          n++;
+        }
+        if (batch) controller.enqueue(enc.encode(batch));
+        if (finished) {
+          controller.enqueue(enc.encode("]"));
+          controller.close();
+          await cleanup();
+        }
+      } catch (err) {
+        await cleanup();
+        controller.error(err);
+      }
+    },
+    async cancel() {
+      await cleanup(items);
+    },
+  });
+  return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
+}
+
+// What a play needs to be checked: the category of each film or episode and a readable label. Filled
+// when a TV asks for a title's info, and when a film is played. Bounded, so memory stays flat. Episodes
+// not in here (after a restart, say) are refused until their series is opened again in the app.
+type Known = { category: string; label: string };
+const INDEX_MAX = 50_000;
+const known = new Map<string, Known>();
+
+function indexKey(sourceId: string, kind: VodKind, id: string) {
+  return `${sourceId}|${kind}|${id}`;
+}
+
+function remember(sourceId: string, kind: VodKind, id: string, value: Known) {
+  const key = indexKey(sourceId, kind, id);
+  if (!known.has(key) && known.size >= INDEX_MAX) known.delete(known.keys().next().value!);
+  known.set(key, value);
+}
+
+/** Asks the provider for one film's or series' info and remembers what it says about categories. */
+async function providerInfo(source: SourceWithUrls, kind: VodKind, id: string): Promise<Record<string, unknown> | null> {
+  const params: Record<string, string> = kind === "FILM" ? { action: "get_vod_info", vod_id: id } : { action: "get_series_info", series_id: id };
+  try {
+    const { result } = await providerApiJson(source, params);
+    if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+    const data = result as Record<string, unknown>;
+    learn(source.id, kind, id, data);
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/** Remembers the category and label of a film (asked by its id) or of each episode in a series' info. */
+function learn(sourceId: string, kind: VodKind, id: string, data: Record<string, unknown>) {
+  const info = (data.info ?? {}) as Record<string, unknown>;
+  const movie = (data.movie_data ?? {}) as Record<string, unknown>;
+  if (kind === "FILM") {
+    const name = String(movie.name ?? info.name ?? "film");
+    remember(sourceId, "FILM", id, { category: String(movie.category_id ?? ""), label: `Film: ${name}`.slice(0, 200) });
+    return;
+  }
+  const series = String(info.name ?? "series");
+  const episodes = data.episodes && typeof data.episodes === "object" ? Object.values(data.episodes as Record<string, unknown>) : [];
+  for (const season of episodes) {
+    if (!Array.isArray(season)) continue;
+    for (const ep of season as Record<string, unknown>[]) {
+      if (ep?.id == null) continue;
+      ep.direct_source = "";
+      const title = String(ep.title ?? `Episode ${ep.episode_num ?? ""}`).trim();
+      remember(sourceId, "SERIES", String(ep.id), { category: String(info.category_id ?? ""), label: `Series: ${series} · ${title}`.slice(0, 200) });
+    }
+  }
+}
+
+/**
+ * get_vod_info / get_series_info. Passed through from the provider only when the title's category is shown;
+ * otherwise `{}`, the same answer as for a title that doesn't exist.
+ */
+export async function vodInfoJson(ctx: PlayerContext, kind: VodKind, id: string): Promise<unknown> {
+  if (!vodOn(ctx) || !/^\d+$/.test(id)) return {};
+  const data = await providerInfo(ctx.source, kind, id);
+  if (!data) return {};
+  const category = kind === "FILM" ? (data.movie_data as { category_id?: unknown } | undefined)?.category_id : (data.info as { category_id?: unknown } | undefined)?.category_id;
+  if (category == null || !(await isShown(ctx.source.id, kind, String(category)))) return {};
+  if (data.movie_data && typeof data.movie_data === "object") (data.movie_data as Record<string, unknown>).direct_source = "";
+  return data;
+}
+
+async function isShown(sourceId: string, kind: VodKind, extId: string) {
+  const row = await db.vodCategory.findFirst({ where: { sourceId, kind, extId, hidden: false }, select: { id: true } });
+  return row != null;
+}
+
+/**
+ * The label to record for a play of this film or episode, or null when it must not play: films & series are
+ * off for this TV, the title is unknown, or its category is hidden.
+ */
+export async function vodPlayLabel(ctx: PlayerContext, kind: VodKind, id: string): Promise<string | null> {
+  if (!vodOn(ctx)) return null;
+  let hit = known.get(indexKey(ctx.source.id, kind, id));
+  if (!hit && kind === "FILM") {
+    await providerInfo(ctx.source, kind, id);
+    hit = known.get(indexKey(ctx.source.id, kind, id));
+  }
+  if (!hit || !(await isShown(ctx.source.id, kind, hit.category))) return null;
+  return hit.label;
 }
