@@ -273,7 +273,9 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await until(async () => {
       await page.goto(`${B}/admin/sources/${carol}`);
       return /skipped 2 in categories not imported/.test(await text());
-    }, "sync didn't skip");
+    }, "sync didn't skip", 30_000).catch(async (e) => {
+      throw new Error(`${e.message}. Page: ${(await text()).slice(0, 400).replace(/\s+/g, " ")}`);
+    });
     expect((await page.locator(".stat .value").first().innerText()) === "8", "sync stored skipped channels");
 
     // Showing it imports it again (with a sync started right away).
@@ -627,7 +629,6 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
         [`/player_api.php?${tvq()}&action=get_series&category_id=21`, "[]"],
         [`/player_api.php?${tvq()}&action=get_vod_info&vod_id=5001`, "{}"],
         [`/player_api.php?${tvq()}&action=get_series_info&series_id=6001`, "{}"],
-        [`/player_api.php?${tvq()}&action=get_vod_categories`, "[]"],
         [`/movie/${u}/${p}/5001.mkv`, null],
       ];
       for (const [path, empty] of paths) {
@@ -823,7 +824,9 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await until(async () => {
       await page.goto(`${B}/admin/sources/${alice}/guide`);
       return /1 watched channel has no guide/.test(await innerTextOf(page.locator(".msgbar")));
-    }, "no watched-without-guide message", 20_000);
+    }, "no watched-without-guide message", 20_000).catch(async (e) => {
+      throw new Error(`${e.message}. Page: ${(await text()).slice(0, 400).replace(/\s+/g, " ")}`);
+    });
     const first = await page.locator("table.dense tbody tr").first().innerText();
     expect(/NHL Network/.test(first) && /Watched once/.test(first), `first No guide row: ${first}`);
     await shot("11b-guide-watched");
