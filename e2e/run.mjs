@@ -25,8 +25,6 @@ const tmp = join(here, ".tmp");
 const appPort = Number(process.env.E2E_APP_PORT ?? 3199);
 const pgPort = Number(process.env.E2E_PG_PORT ?? 54329);
 const providerPort = Number(process.env.E2E_PROVIDER_PORT ?? 54400);
-// The app runs with its inspector on this loopback port: the films memory check reads its live heap through it.
-const inspectPort = Number(process.env.E2E_INSPECT_PORT ?? 9229);
 const browser = process.env.E2E_BROWSER ?? "chrome";
 const base = `http://127.0.0.1:${appPort}`;
 const ADMIN = { email: "admin@test.local", password: "testpassword1" }; // must match checks.mjs
@@ -61,6 +59,7 @@ async function waitFor(url, ms = 60_000) {
 
 const log = (m) => console.log(`\n[e2e] ${m}`);
 let pg, provider, app, applier;
+let appLog = "";
 let failed = true;
 try {
   if (process.env.E2E_SKIP_BUILD !== "1") {
@@ -103,15 +102,27 @@ ${boot}`);
   // Settings → Network talks to a stand-in applier through this folder.
   const control = join(tmp, "control");
   applier = startApplier(control);
-  app = spawn(process.execPath, [`--inspect=127.0.0.1:${inspectPort}`, "server.js"], {
-    cwd: standalone,
-    env: { ...env, PORT: String(appPort), HOSTNAME: "127.0.0.1", SPORTS_SCHEDULE_URL: `http://127.0.0.1:${providerPort}/espn`, UPDATE_CHECK_URL: `http://127.0.0.1:${providerPort}/github/releases/latest`, STREAMS_CHECK_DELAY_MS: "1000", CONTROL_DIR: control },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let appLog = "";
-  app.stdout.on("data", (d) => (appLog += d));
-  app.stderr.on("data", (d) => (appLog += d));
+  // The app is started (and, for the episodes-after-restart check, started again) with the same environment and
+  // database, so its state is only what it kept in the database and on disk.
+  const startApp = () => {
+    const child = spawn(process.execPath, ["server.js"], {
+      cwd: standalone,
+      env: { ...env, PORT: String(appPort), HOSTNAME: "127.0.0.1", SPORTS_SCHEDULE_URL: `http://127.0.0.1:${providerPort}/espn`, UPDATE_CHECK_URL: `http://127.0.0.1:${providerPort}/github/releases/latest`, STREAMS_CHECK_DELAY_MS: "1000", CONTROL_DIR: control },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.on("data", (d) => (appLog += d));
+    child.stderr.on("data", (d) => (appLog += d));
+    return child;
+  };
+  app = startApp();
   await waitFor(`${base}/api/health`);
+  const restartApp = async () => {
+    const old = app;
+    old.kill();
+    await new Promise((ok) => old.once("exit", ok));
+    app = startApp();
+    await waitFor(`${base}/api/health`);
+  };
 
   log(`running the checks in ${browser}`);
   const { results, problems } = await runChecks({
@@ -121,7 +132,8 @@ ${boot}`);
     phone: process.env.E2E_PHONE === "1",
     channel: browser === "chromium" ? undefined : browser,
     appLog: () => appLog,
-    inspectPort,
+    appPid: () => app.pid,
+    restartApp,
     setupCode,
     admin: ADMIN,
     applier,
