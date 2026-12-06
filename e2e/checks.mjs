@@ -548,9 +548,11 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     }, "play not recorded as Film: Action Film", 15_000);
     return "302 for shown, 404 for hidden and unknown, 401 bad login; start recorded";
   });
-  await step("Provider fails on films and series: the TV's answers, the sync log and the app's log keep the provider's login out", async () => {
+  await step("Provider fails on films and series: the TV's answers, the sync message and the app's log keep the provider's login and server address out", async () => {
     const { username: u, password: p } = living;
-    const secret = "pw1"; // alice's provider password (fake provider)
+    // What must not show: alice's provider login and the fake provider's address, in each form an error could quote it.
+    const hidden = [["username", "alice"], ["password", "pw1"], ["server address", PROV], ["server host", new URL(PROV).host]];
+    const leaks = (s) => hidden.filter(([, v]) => s.includes(v)).map(([what]) => what);
     const from = appLog().length;
     const answers = [];
     await fetch(`${PROV}/__fail?on=1`);
@@ -570,23 +572,28 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
         if (empty) expect(body.trim() === empty, `${path} answered ${body.slice(0, 80)} instead of ${empty}`);
       }
       // The channel sync reads the film and series categories too: its message is stored and shown on the playlist page.
-      await page.goto(`${B}/admin/sources/${alice}`);
+      // Only that message is compared: the page also lists the server addresses, which an admin is meant to see.
+      const syncMessage = () => page.locator("main").getByText(/categories not updated/).first().innerText().catch(() => "");
       await page.click('button:has-text("Sync channels now")');
+      let message = "";
       await until(async () => {
         await page.goto(`${B}/admin/sources/${alice}`);
-        return /categories not updated/.test(await text());
+        message = await syncMessage();
+        return /categories not updated/.test(message);
       }, "sync didn't report the failed categories", 60_000);
-      answers.push(await text());
+      answers.push(message);
     } finally {
       await fetch(`${PROV}/__fail?on=0`);
     }
     await new Promise((r) => setTimeout(r, 1000));
     const logs = appLog().slice(from);
     expect(/\[vod\] get_vod_streams/.test(logs), "the failing list didn't reach the app log, so nothing was checked");
-    expect(!answers.join("\n").includes(secret), "provider login in a TV answer or the sync log");
-    expect(!logs.includes(secret), "provider login in the app log");
+    const inAnswers = leaks(answers.join("\n"));
+    expect(inAnswers.length === 0, `provider ${inAnswers.join(", ")} in a TV answer or the sync message`);
+    const inLog = leaks(logs);
+    expect(inLog.length === 0, `provider ${inLog.join(", ")} in the app log`);
     expect(!logs.includes("username=") && !logs.includes("password="), "login parameters in the app log");
-    return "lists empty, info {}, sync log and app log without the login";
+    return "lists empty, info {}, sync message and app log without the login or server address";
   });
   await step("A list of 150,000 films streams through the hub at flat memory (memory added is about the same as for 15,000)", async () => {
     if (!appPid || !fs.existsSync(`/proc/${appPid}/status`)) return "skipped (needs Linux /proc to read the app's memory)";
