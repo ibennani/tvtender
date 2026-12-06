@@ -107,6 +107,9 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
   const json = (body: string) => new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
   if (!vodOn(ctx)) return json("[]");
   const allowed = new Set((await shownCategories(ctx.source.id, kind)).map((c) => c.extId));
+  // Nothing shown (the usual state: categories start hidden) means no list to read, so the provider isn't asked
+  // for its whole list just to throw it away.
+  if (!allowed.size) return json("[]");
   if (categoryId != null && !allowed.has(categoryId)) return json("[]");
 
   const dir = await mkdtemp(join(tmpdir(), "vod-"));
