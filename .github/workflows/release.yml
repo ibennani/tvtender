@@ -2,6 +2,10 @@ name: Release
 
 # To release: set "version" in package.json and add a CHANGELOG.md section, commit, then push a matching tag:
 #   git tag v0.2.0 && git push origin v0.2.0
+# A pre-release (version "0.9.0-rc.1", tag v0.9.0-rc.1) publishes only :0.9.0-rc.1 and a GitHub pre-release:
+# no :latest, no :0.9, and releases/latest (what the installer and the update check use) stays on the last
+# real release. To try one, put TVTENDER_IMAGE=ghcr.io/tvtender/tvtender:0.9.0-rc.1 in .env and run
+# docker compose up -d; remove the line to go back to :latest.
 # Builds the image for amd64 and arm64 (Raspberry Pi 4/5, ARM VPSs) and publishes it as
 # ghcr.io/<owner>/<repo>:0.1.0, :0.1 and :latest, then creates the GitHub release with the install files
 # attached (the installer downloads them from releases/latest). Run it by hand to test the build without
@@ -25,6 +29,7 @@ jobs:
     timeout-minutes: 90
     env:
       PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      PRERELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-') }}
     steps:
       - uses: actions/checkout@v7
       - name: Tag matches package.json
@@ -53,7 +58,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ env.PUBLISH == 'true' }}
+            type=raw,value=latest,enable=${{ env.PUBLISH == 'true' && env.PRERELEASE != 'true' }}
             type=sha,format=short
       - uses: docker/build-push-action@v7
         with:
@@ -72,10 +77,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" \
+          pre=""; [ "$PRERELEASE" = true ] && pre="--prerelease"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" $pre \
             install/install.sh install/docker-compose.yml install/backup.sh install/Caddyfile.example
       - name: Test the real install of this release
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && env.PRERELEASE != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run install-release.yml --ref main

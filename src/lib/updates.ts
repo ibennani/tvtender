@@ -8,12 +8,18 @@ const LATEST = process.env.UPDATE_CHECK_URL || "https://api.github.com/repos/tvt
 export const UPDATE_COMMAND = "curl -fsSL https://github.com/tvtender/tvtender/releases/latest/download/install.sh | sh";
 const MONTH_MS = 30 * 24 * 60 * 60_000;
 
-/** 1 when a is newer than b, -1 when older, 0 when the same ("1.10.0" > "1.9.2"). */
+/** 1 when a is newer than b, -1 when older, 0 when the same ("1.10.0" > "1.9.2", "0.9.0" > "0.9.0-rc.2" > "0.9.0-rc.1"). */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  const [ca, ra] = a.replace(/^v/, "").split("-", 2);
+  const [cb, rb] = b.replace(/^v/, "").split("-", 2);
+  const pa = ca.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = cb.split(".").map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0) ? 1 : -1;
-  return 0;
+  // Same numbers: a pre-release comes before the release itself.
+  if (ra === rb) return 0;
+  if (!ra) return 1;
+  if (!rb) return -1;
+  return Math.sign(ra.localeCompare(rb, "en", { numeric: true }));
 }
 
 export async function updateState() {
