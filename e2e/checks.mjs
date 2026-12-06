@@ -541,13 +541,54 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     }, "play not recorded as Film: Action Film", 15_000);
     return "302 for shown, 404 for hidden and unknown, 401 bad login; start recorded";
   });
+  await step("Provider fails on films and series: the TV's answers, the sync log and the app's log keep the provider's login out", async () => {
+    const { username: u, password: p } = living;
+    const secret = "pw1"; // alice's provider password (fake provider)
+    const from = appLog().length;
+    const answers = [];
+    await fetch(`${PROV}/__fail?on=1`);
+    try {
+      const paths = [
+        [`/player_api.php?${tvq()}&action=get_vod_streams&category_id=11`, "[]"],
+        [`/player_api.php?${tvq()}&action=get_series&category_id=21`, "[]"],
+        [`/player_api.php?${tvq()}&action=get_vod_info&vod_id=5001`, "{}"],
+        [`/player_api.php?${tvq()}&action=get_series_info&series_id=6001`, "{}"],
+        [`/player_api.php?${tvq()}&action=get_vod_categories`, "[]"],
+        [`/movie/${u}/${p}/5001.mkv`, null],
+      ];
+      for (const [path, empty] of paths) {
+        // A redirect's Location is the provider's stream link, which the TV needs; only the body is checked for it.
+        const r = await admin.request.get(`${B}${path}`, { maxRedirects: 0, failOnStatusCode: false });
+        const body = await r.text();
+        answers.push(`${path} -> ${r.status()} ${body}`);
+        if (empty) expect(body.trim() === empty, `${path} answered ${body.slice(0, 80)} instead of ${empty}`);
+      }
+      // The channel sync reads the film and series categories too: its message is stored and shown on the playlist page.
+      await page.goto(`${B}/admin/sources/${alice}`);
+      await page.click('button:has-text("Sync channels now")');
+      await until(async () => {
+        await page.goto(`${B}/admin/sources/${alice}`);
+        return /categories not updated/.test(await text());
+      }, "sync didn't report the failed categories", 60_000);
+      answers.push(await text());
+    } finally {
+      await fetch(`${PROV}/__fail?on=0`);
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+    const logs = appLog().slice(from);
+    expect(/\[vod\] get_vod_streams/.test(logs), "the failing list didn't reach the app log, so nothing was checked");
+    expect(!answers.join("\n").includes(secret), "provider login in a TV answer or the sync log");
+    expect(!logs.includes(secret), "provider login in the app log");
+    expect(!logs.includes("username=") && !logs.includes("password="), "login parameters in the app log");
+    return "lists empty, info {}, sync log and app log without the login";
+  });
   await step("A list of 150,000 films streams through the hub at flat memory (memory added is about the same as for 15,000)", async () => {
     if (!appPid || !fs.existsSync(`/proc/${appPid}/status`)) return "skipped (needs Linux /proc to read the app's memory)";
     const rssMb = () => Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${appPid}/status`, "utf8"))[1]) / 1024;
     // Streams a generated list through the hub and returns (peak app memory - memory before), in MB.
-    async function growthFor(categoryId, count) {
+    async function growthFor(categoryId, count, action = "get_vod_streams") {
       const before = rssMb();
-      const res = await fetch(`${B}/player_api.php?${tvq()}&action=get_vod_streams&category_id=${categoryId}`);
+      const res = await fetch(`${B}/player_api.php?${tvq()}&action=${action}&category_id=${categoryId}`);
       expect(res.ok, `list ${categoryId} HTTP ${res.status}`);
       const reader = res.body.getReader();
       const chunks = [];
@@ -560,21 +601,26 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       }
       peak = Math.max(peak, rssMb());
       const items = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      expect(items.length === count, `list ${categoryId} has ${items.length} films, expected ${count}`);
+      expect(items.length === count, `list ${categoryId} has ${items.length} items, expected ${count}`);
       return peak - before;
     }
     // Show the small list on the picker for the duration of the check; hidden again afterwards.
-    const showFilms = async (name, hide) => {
-      await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
+    const showFilms = async (name, hide, kind = "films") => {
+      await page.goto(`${B}/admin/sources/${alice}/vod?kind=${kind}`);
       await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Hide" : "Show"}")`).click();
       await until(async () => (await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Show" : "Hide"}")`).count()) === 1, `${name} not ${hide ? "hidden" : "shown"}`);
     };
+    // Series: a 50,000-series list (category 23) streamed through get_series, shown for the check like the films.
     await showFilms("US| MOVIES SMALL", false);
+    await showFilms("US| SERIES HUGE", false, "series");
     const small = await growthFor("98", 15000);
     const big = await growthFor("99", 150000);
+    const series = await growthFor("23", 50000, "get_series");
+    await showFilms("US| SERIES HUGE", true, "series");
     await showFilms("US| MOVIES SMALL", true);
     expect(big - small < 30, `150,000 films added ${big.toFixed(0)} MB, 15,000 added ${small.toFixed(0)} MB: memory grows with the list`);
-    return `150,000 films +${big.toFixed(0)} MB; 15,000 films +${small.toFixed(0)} MB`;
+    expect(series - small < 30, `50,000 series added ${series.toFixed(0)} MB, 15,000 films added ${small.toFixed(0)} MB: memory grows with the list`);
+    return `150,000 films +${big.toFixed(0)} MB; 50,000 series +${series.toFixed(0)} MB; 15,000 films +${small.toFixed(0)} MB`;
   });
   await step("Per-TV switch: off hides films and series from that TV at once; on brings them back", async () => {
     await livingVod(false);

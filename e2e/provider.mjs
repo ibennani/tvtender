@@ -39,9 +39,13 @@ const vodCats = [
 const seriesCats = [
   { category_id: "21", category_name: "US| SERIES DRAMA" },
   { category_id: "22", category_name: "UK| SERIES COMEDY" },
+  { category_id: "23", category_name: "US| SERIES HUGE" },
 ];
 // Generated lists for the memory check: a small one (98) and a big one (99) to compare how much memory each adds.
 const GENERATED = { "98": 15_000, "99": 150_000 };
+// A generated series list (23) of 50,000 for the series side of the memory check.
+const GENERATED_SERIES = { "23": 50_000 };
+const bigSeries = (i) => ({ num: i, name: `Generated series ${i}`, series_id: 200_000 + i, cover: "", category_id: "23", rating: "5", last_modified: "0" });
 const direct = (kind, id) => `https://provider.example/${kind}/${id}.mkv`;
 const films = [
   { name: "Action Film", stream_id: 5001, category_id: "11" },
@@ -54,12 +58,11 @@ const shows = [
 ];
 const seriesRow = (s) => ({ num: 0, name: s.name, series_id: s.series_id, cover: "", category_id: s.category_id, rating: "7", last_modified: "0" });
 const bigFilm = (i) => ({ num: i, name: `Generated film ${i}`, stream_id: 100_000 + i, stream_icon: "", rating: "5", added: "0", category_id: "99", container_extension: "mkv", direct_source: "" });
-const bigFilmText = (i) => JSON.stringify(bigFilm(i));
 // Streams a generated films list in ~64 kB pieces, waiting for the socket to drain, so the provider never holds it.
-async function writeBig(res, count) {
+async function writeBig(res, count, make = bigFilm) {
   let piece = "[";
   for (let i = 1; i <= count; i++) {
-    piece += (i > 1 ? "," : "") + bigFilmText(i);
+    piece += (i > 1 ? "," : "") + JSON.stringify(make(i));
     if (piece.length > 64_000) {
       if (!res.write(piece)) await once(res, "drain");
       piece = "";
@@ -74,6 +77,9 @@ const dropped = new Set();
 let slowGuideMs = 0;
 // Streams in use the account check reports (GET /__active?n=2), for the streams-in-use checks.
 let activeCons = 0;
+// Films & series fail (GET /__fail?on=1): the provider answers 500 with its address echoed in the body, like a PHP
+// error page does. The checks use this to see that the TV's answers and the app's logs keep the login out.
+let vodFails = false;
 function guide() {
   const withGuide = chans.filter((c) => c.epg_channel_id && !dropped.has(c.epg_channel_id));
   return `<?xml version="1.0"?><tv>${withGuide.map((c) => `<channel id="${c.epg_channel_id}"><display-name>${c.name}</display-name></channel>`).join("")}${withGuide
@@ -115,6 +121,10 @@ export function startProvider(port) {
       res.setHeader("content-type", "application/json");
       const action = u.searchParams.get("action");
       if (!ok) return res.end(JSON.stringify({ user_info: { auth: 0 } }));
+      if (vodFails && action && /vod|series/.test(action)) {
+        res.statusCode = 500;
+        return res.end(`provider error for ${u.href}`);
+      }
       if (action === "get_live_categories") return res.end(JSON.stringify(cats));
       if (action === "get_live_streams") return res.end(JSON.stringify(user === "carol" ? carolChans : chans));
       if (action === "get_vod_categories") return res.end(JSON.stringify(vodCats));
@@ -126,6 +136,7 @@ export function startProvider(port) {
       }
       if (action === "get_series") {
         const cat = u.searchParams.get("category_id");
+        if (GENERATED_SERIES[cat]) return writeBig(res, GENERATED_SERIES[cat], bigSeries);
         return res.end(JSON.stringify(shows.filter((s) => !cat || s.category_id === cat).map(seriesRow)));
       }
       if (action === "get_vod_info") {
@@ -155,6 +166,10 @@ export function startProvider(port) {
       res.setHeader("content-type", "application/json");
       // Each date asked for gets the same games: the app removes repeats.
       return res.end(JSON.stringify({ events: SCOREBOARD[espn[1]] ?? [] }));
+    }
+    if (u.pathname === "/__fail") {
+      vodFails = u.searchParams.get("on") === "1";
+      return res.end("ok");
     }
     if (u.pathname === "/__drop") {
       dropped.add(u.searchParams.get("ch"));
