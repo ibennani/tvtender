@@ -210,48 +210,63 @@ export function getLiveCategories(source: SourceWithUrls) {
 }
 
 /**
- * Downloads get_live_streams (~57k channels / 21 MB for a big provider) to a temp file, then parses
- * it item by item so the whole list is never held in memory. `onItem` is awaited, so parsing pauses
- * while a batch is written. The download runs to completion first because pausing a live fetch for
- * database writes trips an undici bug when the provider closes the connection meanwhile (the body
- * then never ends and the sync waits out the timeout). Failover applies to the download only.
+ * Downloads a player_api.php list (get_live_streams, get_vod_streams, …) to `path` in full, trying the
+ * mirrors in order. The download runs to completion first because pausing a live fetch for other work
+ * trips an undici bug when the provider closes the connection meanwhile (the body then never ends).
+ * A stalled download fails after a minute of silence rather than the full list timeout.
  */
+export async function downloadProviderList(source: SourceWithUrls, params: Record<string, string>, path: string) {
+  await withFailover(source, async (base, user, pass) => {
+    const res = await fetch(apiUrl(base, user, pass, params), {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
+      cache: "no-store",
+    });
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    const body = Readable.fromWeb(res.body as unknown as WebReadableStream);
+    let idle: NodeJS.Timeout | undefined;
+    const kick = () => {
+      clearTimeout(idle);
+      idle = setTimeout(() => body.destroy(Object.assign(new Error("stalled"), { name: "TimeoutError" })), IDLE_TIMEOUT_MS);
+    };
+    kick();
+    body.on("data", kick);
+    try {
+      await pipeline(body, createWriteStream(path));
+    } finally {
+      clearTimeout(idle);
+    }
+    if ((await stat(path)).size === 0) throw new Error("provider returned an empty list");
+  });
+}
+
+/**
+ * The items of a downloaded JSON array, one at a time, so a list of 100k+ items is never held in memory.
+ * Closing the generator (break, return, error) stops the parser and the file read.
+ */
+export async function* listItems<T>(path: string): AsyncGenerator<T> {
+  const parser = StreamArray.withParser(safeJsonOptions);
+  const input = createReadStream(path);
+  input.on("error", (err) => parser.destroy(err));
+  input.pipe(parser);
+  try {
+    for await (const { value } of parser as AsyncIterable<{ key: number; value: T }>) yield value;
+  } finally {
+    input.destroy();
+    parser.destroy();
+  }
+}
+
+/** Downloads get_live_streams (~57k channels / 21 MB for a big provider) and calls `onItem` per channel. */
 export async function streamLiveStreams(source: SourceWithUrls, onItem: (item: XtreamLiveStream) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), "channels-"));
   const path = join(dir, "live.json");
   try {
-    await withFailover(source, async (base, user, pass) => {
-      const res = await fetch(apiUrl(base, user, pass, { action: "get_live_streams" }), {
-        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-        signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
-        cache: "no-store",
-      });
-      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-      const body = Readable.fromWeb(res.body as unknown as WebReadableStream);
-      // A stalled download fails after a minute of silence rather than the full list timeout.
-      let idle: NodeJS.Timeout | undefined;
-      const kick = () => {
-        clearTimeout(idle);
-        idle = setTimeout(() => body.destroy(Object.assign(new Error("stalled"), { name: "TimeoutError" })), IDLE_TIMEOUT_MS);
-      };
-      kick();
-      body.on("data", kick);
-      try {
-        await pipeline(body, createWriteStream(path));
-      } finally {
-        clearTimeout(idle);
-      }
-      if ((await stat(path)).size === 0) throw new Error("provider returned an empty channel list");
-    });
-
-    const parser = StreamArray.withParser(safeJsonOptions);
-    const input = createReadStream(path);
-    input.on("error", (err) => parser.destroy(err));
-    input.pipe(parser);
+    await downloadProviderList(source, { action: "get_live_streams" }, path);
     let count = 0;
     try {
-      for await (const { value } of parser as AsyncIterable<{ key: number; value: XtreamLiveStream }>) {
-        await onItem(value);
+      for await (const item of listItems<XtreamLiveStream>(path)) {
+        await onItem(item);
         count++;
       }
     } catch (err) {
