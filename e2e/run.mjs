@@ -24,6 +24,8 @@ const tmp = join(here, ".tmp");
 const appPort = Number(process.env.E2E_APP_PORT ?? 3199);
 const pgPort = Number(process.env.E2E_PG_PORT ?? 54329);
 const providerPort = Number(process.env.E2E_PROVIDER_PORT ?? 54400);
+// The app runs with its inspector on this loopback port: the films memory check reads its live heap through it.
+const inspectPort = Number(process.env.E2E_INSPECT_PORT ?? 9229);
 const browser = process.env.E2E_BROWSER ?? "chrome";
 const base = `http://127.0.0.1:${appPort}`;
 const ADMIN = { email: "admin@test.local", password: "testpassword1" }; // must match checks.mjs
@@ -97,7 +99,7 @@ ${boot}`);
 
   log("starting the fake provider and the app");
   provider = await startProvider(providerPort);
-  app = spawn(process.execPath, ["server.js"], {
+  app = spawn(process.execPath, [`--inspect=127.0.0.1:${inspectPort}`, "server.js"], {
     cwd: standalone,
     env: { ...env, PORT: String(appPort), HOSTNAME: "127.0.0.1", SPORTS_SCHEDULE_URL: `http://127.0.0.1:${providerPort}/espn`, UPDATE_CHECK_URL: `http://127.0.0.1:${providerPort}/github/releases/latest`, STREAMS_CHECK_DELAY_MS: "1000" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -115,7 +117,7 @@ ${boot}`);
     phone: process.env.E2E_PHONE === "1",
     channel: browser === "chromium" ? undefined : browser,
     appLog: () => appLog,
-    appPid: app.pid, // the films memory check reads the app's resident memory from /proc
+    inspectPort,
     setupCode,
     admin: ADMIN,
   });
