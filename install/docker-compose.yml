@@ -32,6 +32,9 @@ services:
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       TZ: ${TZ:-UTC}
       NODE_OPTIONS: --max-old-space-size=320
+      # glibc keeps malloc arenas after big temporary allocations (the guide refresh), so memory stays
+      # reserved long after it's freed. Two arenas are plenty for this app (see #19).
+      MALLOC_ARENA_MAX: "2"
     ports:
       # This machine only, for your own reverse proxy. It must overwrite X-Real-IP with the visitor's address.
       - "127.0.0.1:${APP_PORT:-3101}:3000"
