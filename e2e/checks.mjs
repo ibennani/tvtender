@@ -592,7 +592,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Show")').click();
     await until(async () => (await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Hide")').count()) === 1, "series not shown");
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
-    expect((await text()).includes("Films 2 of 15 shown"), "tab count isn't 2 of 15");
+    expect((await text()).includes("2 of 15 shown"), "count isn't 2 of 15");
+    // Films & series is the playlist's tab, and the film picker is the one under it.
+    expect((await page.locator('nav[aria-label="Playlist"] a.active').innerText()).includes("Films & series"), "Films & series tab not marked");
+    expect((await page.locator('nav[aria-label="Playlist"] a.active').innerText()).includes("Overview"), "Overview still marked");
     await shot("vod-picker");
     return "2 of 15 films, 1 of 3 series shown";
   });
