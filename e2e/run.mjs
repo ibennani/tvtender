@@ -11,7 +11,7 @@
 // needs `npx playwright install chromium` once), E2E_APP_PORT, E2E_PG_PORT, E2E_PROVIDER_PORT.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import EmbeddedPostgres from "embedded-postgres";
@@ -104,10 +104,15 @@ ${boot}`);
   applier = startApplier(control);
   // The app is started (and, for the episodes-after-restart check, started again) with the same environment and
   // database, so its state is only what it kept in the database and on disk.
+  // The app runs with the heap cap it has in production (NODE_OPTIONS in install/docker-compose.yml). Without it V8 lets
+  // the heap grow further before collecting, so the memory checks measured a different app (43.8 MB growth here, 1.7 MB
+  // on the 448 MB rig, which has the cap). Read from the compose file so the two can't drift apart.
+  const composeNodeOptions = /^\s*NODE_OPTIONS:\s*(\S.*?)\s*$/m.exec(readFileSync(join(root, "install", "docker-compose.yml"), "utf8"))?.[1];
+  if (!composeNodeOptions) throw new Error("NODE_OPTIONS not found in install/docker-compose.yml");
   const startApp = () => {
     const child = spawn(process.execPath, ["server.js"], {
       cwd: standalone,
-      env: { ...env, PORT: String(appPort), HOSTNAME: "127.0.0.1", SPORTS_SCHEDULE_URL: `http://127.0.0.1:${providerPort}/espn`, UPDATE_CHECK_URL: `http://127.0.0.1:${providerPort}/github/releases/latest`, STREAMS_CHECK_DELAY_MS: "1000", CONTROL_DIR: control },
+      env: { ...env, NODE_OPTIONS: composeNodeOptions, PORT: String(appPort), HOSTNAME: "127.0.0.1", SPORTS_SCHEDULE_URL: `http://127.0.0.1:${providerPort}/espn`, UPDATE_CHECK_URL: `http://127.0.0.1:${providerPort}/github/releases/latest`, STREAMS_CHECK_DELAY_MS: "1000", CONTROL_DIR: control },
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stdout.on("data", (d) => (appLog += d));
