@@ -2,11 +2,14 @@ import Link from "next/link";
 import { Circle, CircleArrowUp, CircleCheck } from "lucide-react";
 import { readStatus, setupLabel } from "@/lib/network";
 import { AlertRules } from "@/components/AlertRules";
+import { CopyField } from "@/components/CopyButton";
 import { MessageBar } from "@/components/MessageBar";
 import { SubmitButton } from "@/components/SubmitButton";
 import { alertSettings } from "@/lib/alerts";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { mcpEnabled } from "@/lib/mcp/settings";
+import { userLabel } from "@/lib/users";
 import { matchedName } from "@/lib/epg/match";
 import { guideStatus } from "@/lib/epg/refresh";
 import { envGuideDays, envLogoLibrary, GUIDE_DAYS_RANGE, loadGuideSettings } from "@/lib/guide-settings";
@@ -16,8 +19,13 @@ import { appVersion } from "@/lib/version";
 import { createGroup, deleteGroup, renameGroup } from "../users/group-actions";
 import { UPDATE_COMMAND, updateState } from "@/lib/updates";
 import { checkUpdatesNow, saveAutoCheck, saveGuideSettings } from "./actions";
+import { revokeMcpToken, saveMcpEnabled } from "./mcp-actions";
+import { McpTokenForm } from "./McpTokenForm";
 
 const NOTICES: Record<string, [string, "success" | "info"]> = {
+  mcpOn: ["Assistant turned on. Tokens below can now be used.", "success"],
+  mcpOff: ["Assistant turned off. The endpoint answers 404 until it is turned on again.", "success"],
+  mcpRevoked: ["Token revoked. It stops working at once.", "info"],
   guide: ["Guide settings saved. Every playlist is matched again within a minute or two; check Guide matches afterwards.", "success"],
   guideSame: ["No change to the guide settings.", "info"],
   alerts: ["Alert settings saved and checked.", "success"],
@@ -39,13 +47,19 @@ const small = { fontSize: "13px" } as const;
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAdmin();
   const { ok, error } = await searchParams;
-  const [guide, alerts, groups, publicUrl, upd, net] = await Promise.all([
+  const [guide, alerts, groups, publicUrl, upd, net, mcpOn, mcpTokens] = await Promise.all([
     loadGuideSettings(),
     alertSettings(),
     db.userGroup.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { users: true } } } }),
     Promise.resolve(process.env.PUBLIC_URL?.replace(/\/+$/, "") || null),
     updateState(),
     readStatus(),
+    mcpEnabled(),
+    db.mcpToken.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, name: true, prefix: true, scope: true, lastUsedAt: true, revokedAt: true, createdBy: { select: { name: true, email: true } } },
+    }),
   ]);
 
   // Ignore words: how many channel names contain each (as text), with one example and how it now reads.
@@ -70,6 +84,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <h1>Settings</h1>
         <nav className="tabs" aria-label="Sections">
           <a href="#guide">Guide</a>
+          <a href="#assistant">Assistant</a>
           <a href="#alerts">Alerts</a>
           <a href="#groups">Groups</a>
           <a href="#network">Network</a>
@@ -158,6 +173,67 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                         </>
                       ) : (
                         <span className="muted">not in any channel name</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <h2 id="assistant">Assistant</h2>
+      <div className="card">
+        <p style={{ marginTop: 0 }} className="muted">
+          An AI assistant (MCP) can read this server&apos;s playlists, players, alerts and activity with a read only token. A token
+          that can read and change can also make the changes the admin pages make, logged in the audit log as made through MCP.
+          Off until you turn it on; while off, the endpoint answers 404.
+        </p>
+        <div className="row-form" style={{ justifyContent: "space-between" }}>
+          <span>
+            {mcpOn ? <span className="badge">on</span> : <span className="muted">off</span>}
+          </span>
+          <form action={saveMcpEnabled}>
+            <input type="hidden" name="on" value={mcpOn ? "0" : "1"} />
+            <SubmitButton className="secondary" pendingText="Saving…">{mcpOn ? "Turn off" : "Turn on"}</SubmitButton>
+          </form>
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <div className="muted" style={small}>Endpoint</div>
+          {publicUrl ? <CopyField label="Endpoint" value={`${publicUrl}/mcp`} /> : <code>/mcp</code>}
+        </div>
+        <h3 style={{ marginBottom: 6 }}>Tokens</h3>
+        <McpTokenForm />
+        {mcpTokens.length > 0 && (
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="dense">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Access</th>
+                  <th>Starts with</th>
+                  <th>Made by</th>
+                  <th>Last used</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mcpTokens.map((t) => (
+                  <tr key={t.id}>
+                    <td>{t.name}</td>
+                    <td>{t.scope === "MANAGE" ? "Read and change" : "Read only"}</td>
+                    <td><code>{t.prefix}…</code></td>
+                    <td>{userLabel(t.createdBy)}</td>
+                    <td>{t.lastUsedAt ? timeAgo(t.lastUsedAt) : <span className="muted">never</span>}</td>
+                    <td>
+                      {t.revokedAt ? (
+                        <span className="muted">revoked</span>
+                      ) : (
+                        <form action={revokeMcpToken}>
+                          <input type="hidden" name="id" value={t.id} />
+                          <SubmitButton className="secondary" pendingText="Revoking…">Revoke</SubmitButton>
+                        </form>
                       )}
                     </td>
                   </tr>
