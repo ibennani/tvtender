@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Circle, CircleArrowUp, CircleCheck, Download } from "lucide-react";
 import { readStatus, setupLabel } from "@/lib/network";
 import { AlertRules } from "@/components/AlertRules";
+import { CopyField } from "@/components/CopyButton";
 import { MessageBar } from "@/components/MessageBar";
 import { PhoneNotifications } from "@/components/PhoneNotifications";
 import { SettingsSections } from "@/components/SettingsSections";
@@ -10,6 +11,8 @@ import { alertSettings } from "@/lib/alerts";
 import { requireAdmin } from "@/lib/auth";
 import { backupStatus } from "@/lib/backups";
 import { db } from "@/lib/db";
+import { mcpEnabled } from "@/lib/mcp/settings";
+import { userLabel } from "@/lib/users";
 import { matchedName } from "@/lib/epg/match";
 import { guideStatus } from "@/lib/epg/refresh";
 import { envGuideDays, envLogoLibrary, GUIDE_DAYS_RANGE, loadGuideSettings } from "@/lib/guide-settings";
@@ -20,6 +23,8 @@ import { createGroup, deleteGroup, renameGroup } from "../users/group-actions";
 import { isWindowsInstall, UPDATE_COMMAND, updateState, windowsSetupUrl } from "@/lib/updates";
 import { tvAppsOn } from "@/lib/tv-apps";
 import { checkUpdatesNow, saveAutoCheck, saveGuideSettings, saveTvApps } from "./actions";
+import { revokeMcpToken, saveMcpEnabled } from "./mcp-actions";
+import { McpTokenForm } from "./McpTokenForm";
 
 export const metadata = { title: "Settings" };
 
@@ -41,6 +46,9 @@ const NOTICES: Record<string, [string, "success" | "info", string]> = {
   ntfyOn: ["Phone notifications are on. Follow the three steps below to get them on your phone.", "success", "phone"],
   ntfyOff: ["Phone notifications are off.", "success", "phone"],
   ntfyTopic: ["New topic. Enter it in ntfy on your phone; the old one gets nothing any more.", "success", "phone"],
+  mcpOn: ["Assistant turned on. Tokens below can now be used.", "success", "assistant"],
+  mcpOff: ["Assistant turned off. The endpoint answers 404 until it is turned on again.", "success", "assistant"],
+  mcpRevoked: ["Token revoked. It stops working at once.", "info", "assistant"],
   appsSame: ["No change to the TV Tender apps setting.", "info", "apps"],
 };
 const ERRORS: Record<string, [string, string]> = {
@@ -55,7 +63,7 @@ const channels = (n: number) => `${n.toLocaleString("en-US")} channel${n === 1 ?
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   await requireAdmin();
   const { ok, error } = await searchParams;
-  const [guide, alerts, groups, publicUrl, upd, net, tvApps, backup] = await Promise.all([
+  const [guide, alerts, groups, publicUrl, upd, net, tvApps, backup, mcpOn, mcpTokens] = await Promise.all([
     loadGuideSettings(),
     alertSettings(),
     db.userGroup.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { users: true } } } }),
@@ -64,6 +72,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     readStatus(),
     tvAppsOn(),
     backupStatus(),
+    mcpEnabled(),
+    db.mcpToken.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, name: true, prefix: true, scope: true, lastUsedAt: true, revokedAt: true, createdBy: { select: { name: true, email: true } } },
+    }),
   ]);
 
   // Ignore words: how many channel names contain each (as text), with one example and how it now reads.
@@ -330,6 +344,72 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     </div>
   );
 
+  const assistantCard = (
+    <div className="card list-card">
+      <div className="list-card-head">
+        <div>
+          <h2>Assistant</h2>
+          <p className="meta">
+            An AI assistant (MCP) can read this server&apos;s playlists, players, alerts and activity with a read only token. A
+            token that can read and change can also make the changes the admin pages make, logged in the audit log as made
+            through MCP. Off until you turn it on; while off, the endpoint answers 404.
+          </p>
+        </div>
+      </div>
+      <form action={saveMcpEnabled} className="setting-row">
+        <span>
+          Let an assistant connect
+          <span className="sub">{mcpOn ? "On" : "Off"}</span>
+        </span>
+        <input type="hidden" name="on" value={mcpOn ? "0" : "1"} />
+        <SubmitButton className="secondary" pendingText="Saving…">{mcpOn ? "Turn off" : "Turn on"}</SubmitButton>
+      </form>
+      <div className="setting-row stacked">
+        <span>Endpoint</span>
+        {publicUrl ? <CopyField label="Endpoint" value={`${publicUrl}/mcp`} /> : <code>/mcp</code>}
+      </div>
+      <div className="setting-row stacked">
+        <span>Tokens</span>
+        <McpTokenForm />
+      </div>
+      {mcpTokens.length > 0 && (
+        <table className="dense">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Access</th>
+              <th>Starts with</th>
+              <th>Made by</th>
+              <th>Last used</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {mcpTokens.map((t) => (
+              <tr key={t.id}>
+                <td>{t.name}</td>
+                <td>{t.scope === "MANAGE" ? "Read and change" : "Read only"}</td>
+                <td><code>{t.prefix}…</code></td>
+                <td>{userLabel(t.createdBy)}</td>
+                <td><span className="m-label">Last used </span>{t.lastUsedAt ? timeAgo(t.lastUsedAt) : <span className="muted">never</span>}</td>
+                <td>
+                  {t.revokedAt ? (
+                    <span className="muted">revoked</span>
+                  ) : (
+                    <form action={revokeMcpToken}>
+                      <input type="hidden" name="id" value={t.id} />
+                      <SubmitButton className="secondary" pendingText="Revoking…">Revoke</SubmitButton>
+                    </form>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+
   const aboutCard = (
     <div className="card list-card">
       <div className="list-card-head">
@@ -394,6 +474,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           { id: "groups", label: "Groups", content: groupsCard },
           { id: "network", label: "Network", content: networkCard },
           { id: "apps", label: "Apps", content: appsCard },
+          { id: "assistant", label: "Assistant", content: assistantCard },
           { id: "updates", label: "Updates", content: updatesCard },
           { id: "about", label: "About", content: aboutCard },
         ]}
