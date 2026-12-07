@@ -2,6 +2,10 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## Unreleased
+
+- Memory: the app caps glibc malloc arenas (`MALLOC_ARENA_MAX=2` in install/docker-compose.yml), so memory from a guide refresh is handed back instead of staying reserved (see #19).
+
 ## 0.8.3 (2026-12-05)
 
 - Installer: two questions instead of "a domain for HTTPS?": where this server is (home network or VPS) and where your IPTV players are (only at home, other homes over HTTPS, other homes over Tailscale, or your own reverse proxy). It then checks that setup (the domain points here and isn't behind Cloudflare's orange cloud, ports are free, Tailscale is connected), waits for the HTTPS certificate and explains what to check if it can't get one, and prints what to type into each TV plus a short to-do list. A home server with HTTPS also gets the local address for TVs in the house. `--reconfigure` asks again later and keeps secrets and data. `SERVER=` and `PLAYERS=` skip the questions; `DOMAIN=` on its own works as before. New guide: [docs/setups.md](docs/setups.md).
