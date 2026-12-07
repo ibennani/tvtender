@@ -596,7 +596,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect((await text()).includes("2 of 15 shown"), "count isn't 2 of 15");
     // Films & series is the playlist's tab, and the film picker is the one under it.
     expect((await page.locator('nav[aria-label="Playlist"] a.active').innerText()).includes("Films & series"), "Films & series tab not marked");
-    expect((await page.locator('nav[aria-label="Playlist"] a.active').innerText()).includes("Overview"), "Overview still marked");
+    expect(!(await page.locator('nav[aria-label="Playlist"] a.active').innerText()).includes("Overview"), "Overview still marked");
     await shot("vod-picker");
     return "2 of 15 films, 1 of 3 series shown";
   });
