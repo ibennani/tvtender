@@ -112,7 +112,8 @@ export default async function SourcePlayers({
                       <input type="hidden" name="sourceId" value={id} />
                       <input type="hidden" name="on" value={l.vodEnabled ? "0" : "1"} />
                       <span>
-                        Films &amp; series on this player: <strong>{l.vodEnabled ? "on" : "off"}</strong>
+                        Films &amp; series on this player:{" "}
+                        {l.vodEnabled ? <span className="badge">on</span> : <span className="muted">off</span>}
                         {!source.vodEnabled && <span className="muted"> · the playlist has them off</span>}
                       </span>
                       <SubmitButton className="secondary" pendingText="Saving…">
