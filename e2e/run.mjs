@@ -75,6 +75,8 @@ try {
   pg = new EmbeddedPostgres({
     databaseDir: join(tmp, "pg"),
     user: "postgres",
+    // Postgres refuses to run as root: when the runner is root (containers), create and run as a postgres system user.
+    createPostgresUser: true,
     password: "pw",
     port: pgPort,
     persistent: false,
