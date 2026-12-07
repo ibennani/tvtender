@@ -591,6 +591,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=series`);
     await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Show")').click();
     await until(async () => (await page.locator("tr", { hasText: "US| SERIES DRAMA" }).locator('button:has-text("Hide")').count()) === 1, "series not shown");
+    await shot("vod-series-picker");
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
     expect((await text()).includes("2 of 15 shown"), "count isn't 2 of 15");
     // Films & series is the playlist's tab, and the film picker is the one under it.
@@ -853,6 +854,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect((await tvJson("get_vod_categories")).length === 0, "films still offered with the TV's switch off");
     expect((await tvPlay(`/movie/${living.username}/${living.password}/5001.mkv`)).status() === 404, "film played with the TV's switch off");
     await livingVod(true);
+    await shot("vod-player-switch");
     expect((await tvJson("get_vod_categories")).length === 2, "films not back with the TV's switch on");
     return "off and on again";
   });
