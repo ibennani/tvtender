@@ -838,9 +838,11 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       const serGrowth = median(runs.series.map((r) => r.growth));
       expect(bigPeak < RSS_CAP_MB, `186,000 films: peak RSS ${bigPeak.toFixed(0)} MB, over the ${RSS_CAP_MB} MB cap`);
       expect(serPeak < RSS_CAP_MB, `50,000 series: peak RSS ${serPeak.toFixed(0)} MB, over the ${RSS_CAP_MB} MB cap`);
-      expect(bigGrowth < GROWTH_LIMIT_MB, `186,000 films added ${bigGrowth.toFixed(1)} MB of peak RSS (limit ${GROWTH_LIMIT_MB} MB)`);
-      expect(serGrowth < GROWTH_LIMIT_MB, `50,000 series added ${serGrowth.toFixed(1)} MB of peak RSS (limit ${GROWTH_LIMIT_MB} MB)`);
-      return `median of 3: 186,000 films peak ${bigPeak.toFixed(0)} MB (+${bigGrowth.toFixed(1)}; list ${runs.big[0].mb.toFixed(0)} MB JSON); 50,000 series peak ${serPeak.toFixed(0)} MB (+${serGrowth.toFixed(1)})`;
+      // Each run's growth is printed as well, so a single outlier is visible instead of only the median.
+      const each = (rs) => rs.map((r) => r.growth.toFixed(1)).join(" / ");
+      expect(bigGrowth < GROWTH_LIMIT_MB, `186,000 films added ${bigGrowth.toFixed(1)} MB of peak RSS (runs: ${each(runs.big)}; limit ${GROWTH_LIMIT_MB} MB)`);
+      expect(serGrowth < GROWTH_LIMIT_MB, `50,000 series added ${serGrowth.toFixed(1)} MB of peak RSS (runs: ${each(runs.series)}; limit ${GROWTH_LIMIT_MB} MB)`);
+      return `median of 3: 186,000 films peak ${bigPeak.toFixed(0)} MB (+${bigGrowth.toFixed(1)}, runs ${each(runs.big)}; list ${runs.big[0].mb.toFixed(0)} MB JSON); 50,000 series peak ${serPeak.toFixed(0)} MB (+${serGrowth.toFixed(1)}, runs ${each(runs.series)})`;
     } finally {
       await showFilms("US| SERIES HUGE", true, "series").catch(() => {});
       await showFilms("US| MOVIES SMALL", true).catch(() => {});
