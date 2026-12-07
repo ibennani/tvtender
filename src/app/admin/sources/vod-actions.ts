@@ -2,9 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { setPlayerVod as setPlayerVodOp, setSourceVod, setVodCategoriesHidden as setVodCategoriesHiddenOp } from "@/lib/ops/vod";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -13,11 +13,12 @@ export async function setVodEnabled(formData: FormData) {
   const admin = await requireAdmin();
   const sourceId = str(formData, "sourceId");
   const on = formData.get("on") === "1";
-  const source = await db.source.findUniqueOrThrow({ where: { id: sourceId }, select: { type: true } });
+  const res = await setSourceVod(admin.userId, sourceId, on);
   // Only Xtream playlists have films and series; a plain M3U playlist has no API behind it.
-  if (source.type !== "XTREAM") redirect(`/admin/sources/${sourceId}?error=vodtype#films`);
-  await db.source.update({ where: { id: sourceId }, data: { vodEnabled: on } });
-  await audit(admin.userId, "source.vodEnabled", sourceId, { on });
+  if ("error" in res) {
+    if (res.error === "not_xtream") redirect(`/admin/sources/${sourceId}?error=vodtype#films`);
+    redirect("/admin/sources");
+  }
   revalidatePath(`/admin/sources/${sourceId}`);
   revalidatePath(`/admin/sources/${sourceId}/players`);
   redirect(`/admin/sources/${sourceId}?ok=${on ? "vodOn" : "vodOff"}#films`);
@@ -29,8 +30,7 @@ export async function setPlayerVod(formData: FormData) {
   const id = str(formData, "id");
   const sourceId = str(formData, "sourceId");
   const on = formData.get("on") === "1";
-  await db.playerLogin.update({ where: { id }, data: { vodEnabled: on } });
-  await audit(admin.userId, "player_login.vodEnabled", id, { on });
+  await setPlayerVodOp(admin.userId, id, on);
   revalidatePath(`/admin/sources/${sourceId}/players`);
   revalidatePath(`/admin/sources/${sourceId}`);
 }
@@ -55,19 +55,9 @@ export async function setVodCategoriesHidden(formData: FormData) {
   const kind = series ? "SERIES" : "FILM";
   const hidden = formData.get("hidden") === "1";
   const q = str(formData, "q");
-  const terms = q.toLowerCase().split(",").map((t) => t.trim()).filter(Boolean);
-  const res = await db.vodCategory.updateMany({
-    where: {
-      sourceId,
-      kind,
-      hidden: !hidden,
-      ...(terms.length ? { OR: terms.map((t) => ({ name: { contains: t, mode: "insensitive" as const } })) } : {}),
-    },
-    data: { hidden },
-  });
-  await audit(admin.userId, "vod.categories", sourceId, { kind, hidden, count: res.count, search: q.slice(0, 100) });
+  const { count } = await setVodCategoriesHiddenOp(admin.userId, { sourceId, kind, hidden, q });
   revalidatePath(`/admin/sources/${sourceId}/vod`);
-  const params = new URLSearchParams({ kind: series ? "series" : "films", n: String(res.count), done: hidden ? "hidden" : "shown" });
+  const params = new URLSearchParams({ kind: series ? "series" : "films", n: String(count), done: hidden ? "hidden" : "shown" });
   if (q) params.set("q", q);
   redirect(`/admin/sources/${sourceId}/vod?${params}`);
 }
