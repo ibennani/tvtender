@@ -56,6 +56,8 @@ const films = [
   { name: "Action Film", stream_id: 5001, category_id: "11" },
   { name: "Drama Film", stream_id: 5002, category_id: "12" },
   { name: "Second Action", stream_id: 5003, category_id: "11" },
+  // Not in any list, only in get_vod_info: the first play of it has to ask the provider (the film table has no row yet).
+  { name: "Unlisted Action", stream_id: 5004, category_id: "11", listed: false },
 ].map((f) => ({ num: 0, ...f, stream_icon: "", rating: "7", added: "0", container_extension: "mkv", direct_source: direct("movie", f.stream_id) }));
 const shows = [
   { name: "Show One", series_id: 6001, category_id: "21", episode: { id: "9001", title: "Pilot" } },
@@ -67,6 +69,8 @@ const bigFilm = (i) => ({ num: i, name: `Generated film ${i}`, stream_id: 100_00
 // Every list request the hub makes, as "action:category" ("*" when no category was asked for). Read and cleared by
 // GET /__lists, so a check can see what the provider was asked for and by whom.
 let listLog = [];
+// Every get_vod_info the hub makes (the film id), read and cleared by GET /__info, so a check can see when the provider was asked.
+let infoLog = [];
 // Streams a generated films list in ~64 kB pieces, waiting for the socket to drain, so the provider never holds it.
 async function writeBig(res, count, make = bigFilm) {
   let piece = "[";
@@ -143,7 +147,7 @@ export function startProvider(port) {
         listLog.push(`get_vod_streams:${cat ?? "*"}`);
         if (cat === "78") { res.write(`[{"stream_id":7801,"name":"Broken 1","category_id":"78"},{"stream_id":7802,"name":"Broken 2","category_id":"78"},{"stream_id":78`); return res.end(); }
         if (GENERATED[cat]) return writeBig(res, GENERATED[cat]);
-        return res.end(JSON.stringify(films.filter((f) => !cat || f.category_id === cat)));
+        return res.end(JSON.stringify(films.filter((f) => f.listed !== false && (!cat || f.category_id === cat))));
       }
       if (action === "get_series") {
         const cat = u.searchParams.get("category_id");
@@ -152,6 +156,7 @@ export function startProvider(port) {
         return res.end(JSON.stringify(shows.filter((s) => !cat || s.category_id === cat).map(seriesRow)));
       }
       if (action === "get_vod_info") {
+        infoLog.push(u.searchParams.get("vod_id"));
         const f = films.find((x) => String(x.stream_id) === u.searchParams.get("vod_id"));
         if (!f) return res.end("{}");
         return res.end(JSON.stringify({ info: { name: f.name, category_id: f.category_id }, movie_data: { ...f, num: undefined } }));
@@ -182,6 +187,12 @@ export function startProvider(port) {
     if (u.pathname === "/__fail") {
       vodFails = u.searchParams.get("on") === "1";
       return res.end("ok");
+    }
+    if (u.pathname === "/__info") {
+      const out = infoLog;
+      if (u.searchParams.get("clear")) infoLog = [];
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify(out));
     }
     if (u.pathname === "/__lists") {
       const out = listLog;
