@@ -2,9 +2,11 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.8.4 (2026-12-07)
 
-- Memory: the app caps glibc malloc arenas (`MALLOC_ARENA_MAX=2` in install/docker-compose.yml), so memory from a guide refresh is handed back instead of staying reserved (see #19).
+- Memory: the app caps glibc malloc arenas (`MALLOC_ARENA_MAX=2` in install/docker-compose.yml), so memory from a guide refresh is handed back instead of staying reserved. On a playlist with ~57,000 channels a guide refresh no longer gets the app killed under the 448 MB limit (#19, #22). Takes effect when you run the installer again, which updates docker-compose.yml.
+- Player login details: a Copy button next to the server, username, password and the M3U and EPG links. On an admin page opened over plain http at home it selects the text instead, or says to press Ctrl+C (#20).
+- Both by @ibennani, thanks!
 
 ## 0.8.3 (2026-12-05)
 
