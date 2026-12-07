@@ -59,6 +59,7 @@ model User {
   sources      Source[]
   playerLogins PlayerLogin[]
   auditLogs    AuditLog[]
+  mcpTokens    McpToken[]
 }
 
 model Session {
@@ -505,6 +506,37 @@ model AuditLog {
   createdAt   DateTime @default(now())
 
   @@index([createdAt])
+}
+
+/// What an MCP token may do. READ: the list/read tools only. MANAGE: also changes (see src/lib/mcp).
+enum McpScope {
+  READ
+  MANAGE
+}
+
+/// MCP endpoint (/mcp) switch, on Admin → Settings → Assistant (one row, id 1). Off until an admin turns it on.
+model McpSettings {
+  id        Int      @id @default(1)
+  enabled   Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}
+
+/// A bearer token for the MCP endpoint. Only its SHA-256 is stored; `prefix` identifies it in the list.
+model McpToken {
+  id          String    @id @default(cuid())
+  name        String
+  /// First characters of the token (never enough to use it), shown so tokens can be told apart.
+  prefix      String
+  tokenHash   String    @unique
+  scope       McpScope
+  /// The admin who created it. Its tool calls are audited as that admin, and it stops working if that admin is disabled or removed.
+  createdById String
+  createdBy   User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+
+  @@index([createdById])
 }
 
 /// Admin → Sports settings (one row, id 1).
