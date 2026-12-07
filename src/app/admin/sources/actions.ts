@@ -11,6 +11,7 @@ import { encryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { startChannelSync, testSource } from "@/lib/sync";
 import { syncEveryFrom } from "@/lib/sync-interval";
+import { startPlaylistSync } from "@/lib/ops/sync";
 import { parseServerInput } from "@/lib/xtream";
 
 const MAX_URLS = 20;
@@ -215,8 +216,7 @@ export async function testSourceAction(formData: FormData) {
 export async function syncSourceAction(formData: FormData) {
   const admin = await requireAdmin();
   const id = String(formData.get("id") ?? "");
-  startChannelSync(id);
-  await audit(admin.userId, "source.sync", id);
+  await startPlaylistSync(admin.userId, id);
   // Give the sync a moment to create its log row so the page shows it as running.
   await new Promise((r) => setTimeout(r, 400));
   revalidatePath(`/admin/sources/${id}`);
