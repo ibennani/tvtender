@@ -1,6 +1,6 @@
-// Films & series (VOD) from an Xtream provider. Only the categories and the series of known episodes are stored,
-// and categories start hidden.
-// Titles are never kept here: the player API asks the provider for them when a TV asks, and filters the
+// Films & series (VOD) from an Xtream provider. Stored here: the categories (they start hidden), the series of
+// known episodes, and each film's category and label, so a play doesn't need the provider's API.
+// Titles are otherwise never kept: the player API asks the provider for them when a TV asks, and filters the
 // answer to the categories an admin has shown. Video never goes through this server: a play is a
 // redirect to the provider, like live channels (see redirect-stream.ts).
 import { mkdtemp, rm } from "node:fs/promises";
@@ -165,6 +165,7 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
           opened = true;
         }
         let batch = "";
+        const films: StoredFilm[] = [];
         for (let n = 0; n < 500 && !finished; ) {
           const next = await items.next();
           if (next.done) {
@@ -173,11 +174,14 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
           }
           const item = next.value;
           if (!allowed.has(String(item.category_id))) continue;
+          // A film seen in a list is kept, so its plays don't need the provider's info (see vodPlayLabel).
+          if (kind === "FILM" && item.stream_id != null) films.push(filmRow(String(item.stream_id), { movie_data: item }));
           // The provider's direct link would play without this server's checks, so the player gets none.
           item.direct_source = "";
           batch += (written++ ? "," : "") + JSON.stringify(item);
           n++;
         }
+        await storeFilms(ctx.source.id, films);
         if (batch) controller.enqueue(enc.encode(batch));
         if (finished) {
           controller.enqueue(enc.encode("]"));
@@ -197,8 +201,8 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
   return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
 }
 
-// What a play is checked against: a film's category and label come from its info (asked again on each play, so
-// nothing is kept in memory); an episode's come from the episode table, written when its series is opened.
+// What a play is checked against: a film's category and label come from the film table, written when the film is
+// listed or its info is asked; an episode's come from the episode table, written when its series is opened.
 /** Asks the provider for one film's or series' info. Remembers the episodes of a series in the database. */
 async function providerInfo(source: SourceWithUrls, kind: VodKind, id: string): Promise<Record<string, unknown> | null> {
   const params: Record<string, string> = kind === "FILM" ? { action: "get_vod_info", vod_id: id } : { action: "get_series_info", series_id: id };
@@ -254,8 +258,44 @@ export async function vodInfoJson(ctx: PlayerContext, kind: VodKind, id: string)
   if (!data) return {};
   const category = kind === "FILM" ? (data.movie_data as { category_id?: unknown } | undefined)?.category_id : (data.info as { category_id?: unknown } | undefined)?.category_id;
   if (category == null || !(await isShown(ctx.source.id, kind, String(category)))) return {};
+  if (kind === "FILM") await storeFilms(ctx.source.id, [filmRow(id, data)]);
   if (data.movie_data && typeof data.movie_data === "object") (data.movie_data as Record<string, unknown>).direct_source = "";
   return data;
+}
+
+/** What a film is kept as: its category, and the label a play is recorded under. */
+type StoredFilm = { filmId: string; category: string; label: string };
+
+/** A film's stored row, from its info (`movie_data`, `info`) or from one item of a film list (`movie_data` only). */
+function filmRow(filmId: string, data: Record<string, unknown>): StoredFilm {
+  const movie = (data.movie_data ?? {}) as Record<string, unknown>;
+  const info = (data.info ?? {}) as Record<string, unknown>;
+  return {
+    filmId,
+    category: String(movie.category_id ?? ""),
+    label: `Film: ${String(movie.name ?? info.name ?? "film")}`.slice(0, 200),
+  };
+}
+
+/**
+ * Keeps films (upserted, one row per film). A row is written only when it changed, so a list asked again writes
+ * little. A failure is logged and doesn't stop the list or the play: the film is then asked of the provider.
+ */
+async function storeFilms(sourceId: string, films: StoredFilm[]) {
+  // One row per film in a statement: the upsert below can't touch the same row twice.
+  const rows = [...new Map(films.map((f) => [f.filmId, f])).values()];
+  if (!rows.length) return;
+  try {
+    await db.$executeRaw`
+      INSERT INTO "VodFilm" ("sourceId", "filmId", "category", "label")
+      SELECT ${sourceId}::text, f, c, l
+      FROM unnest(${rows.map((r) => r.filmId)}::text[], ${rows.map((r) => r.category)}::text[], ${rows.map((r) => r.label)}::text[]) AS t(f, c, l)
+      ON CONFLICT ("sourceId", "filmId") DO UPDATE
+        SET "category" = EXCLUDED."category", "label" = EXCLUDED."label"
+        WHERE "VodFilm"."category" IS DISTINCT FROM EXCLUDED."category" OR "VodFilm"."label" IS DISTINCT FROM EXCLUDED."label"`;
+  } catch {
+    console.error("[vod] films not stored");
+  }
 }
 
 async function isShown(sourceId: string, kind: VodKind, extId: string) {
@@ -270,11 +310,19 @@ async function isShown(sourceId: string, kind: VodKind, extId: string) {
 export async function vodPlayLabel(ctx: PlayerContext, kind: VodKind, id: string): Promise<string | null> {
   if (!vodOn(ctx)) return null;
   if (kind === "FILM") {
+    // A film seen before answers from the database, so a play or a seek doesn't wait on the provider's API.
+    const row = await db.vodFilm.findUnique({
+      where: { sourceId_filmId: { sourceId: ctx.source.id, filmId: id } },
+      select: { category: true, label: true },
+    });
+    if (row) return (await isShown(ctx.source.id, kind, row.category)) ? row.label : null;
+    // Not seen yet: the provider's info, once; it is stored only when the film's category is shown.
     const data = await providerInfo(ctx.source, kind, id);
-    const movie = (data?.movie_data ?? {}) as Record<string, unknown>;
-    const info = (data?.info ?? {}) as Record<string, unknown>;
-    if (!data || !(await isShown(ctx.source.id, kind, String(movie.category_id ?? "")))) return null;
-    return `Film: ${String(movie.name ?? info.name ?? "film")}`.slice(0, 200);
+    if (!data) return null;
+    const film = filmRow(id, data);
+    if (!(await isShown(ctx.source.id, kind, film.category))) return null;
+    await storeFilms(ctx.source.id, [film]);
+    return film.label;
   }
   const ep = await db.vodEpisode.findUnique({
     where: { sourceId_episodeId: { sourceId: ctx.source.id, episodeId: id } },
