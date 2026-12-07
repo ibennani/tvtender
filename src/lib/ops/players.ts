@@ -152,19 +152,15 @@ export async function findWanted(sourceId: string, wanted: { name: string; categ
   return { found, missing, cut: Math.max(0, wanted.length - MAX_CUSTOM_CHANNELS) };
 }
 
-/** Copies another player's saved list onto this player, matched by name to this player's playlist. */
-export async function copyPlayerList(actorId: string, toLoginId: string, fromLoginId: string, via?: Via) {
-  const from = await db.playerChannel.findMany({
-    where: { loginId: fromLoginId },
-    orderBy: { position: "asc" },
-    select: { name: true, categoryName: true, group: true },
-  });
-  if (!from.length) return { error: "That player has no list of its own." } as const;
-  const to = await db.playerLogin.findUniqueOrThrow({ where: { id: toLoginId }, select: { sourceId: true } });
-  const { found, missing, cut } = await findWanted(
-    to.sourceId,
-    from.map((f) => ({ name: f.name, category: f.categoryName, group: f.group })),
-  );
+/**
+ * Wanted channels (name, category, heading) turned into list entries for a playlist: the ones found, the
+ * names not found, and how many were cut off at the list's limit. Saves nothing.
+ */
+export async function entriesFor(
+  sourceId: string,
+  wanted: { name: string; category: string | null; group: string | null; hubId?: number | null }[],
+) {
+  const { found, missing, cut } = await findWanted(sourceId, wanted);
   const rows = await db.channel.findMany({
     where: { id: { in: found.map((f) => f.id) } },
     select: { id: true, name: true, category: { select: { name: true } } },
@@ -179,7 +175,23 @@ export async function copyPlayerList(actorId: string, toLoginId: string, fromLog
     current = g;
     return { channelId: c.id, name: c.name, categoryName: c.category?.name ?? null, group: g };
   });
+  return { entries, missing, cut };
+}
+
+/** Copies another player's saved list onto this player, matched by name to this player's playlist. */
+export async function copyPlayerList(actorId: string, toLoginId: string, fromLoginId: string, via?: Via) {
+  const from = await db.playerChannel.findMany({
+    where: { loginId: fromLoginId },
+    orderBy: { position: "asc" },
+    select: { name: true, categoryName: true, group: true },
+  });
+  if (!from.length) return { error: "That player has no list of its own." } as const;
+  const to = await db.playerLogin.findUniqueOrThrow({ where: { id: toLoginId }, select: { sourceId: true } });
+  const { entries, missing, cut } = await entriesFor(
+    to.sourceId,
+    from.map((f) => ({ name: f.name, category: f.categoryName, group: f.group })),
+  );
   const saved = await savePlayerList(actorId, toLoginId, true, entries, { ...via });
   if ("error" in saved) return saved;
-  return { ok: true as const, copied: found.length, missing: missing.length, cut };
+  return { ok: true as const, copied: entries.length, missing: missing.length, cut };
 }
