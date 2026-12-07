@@ -524,6 +524,8 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   const tvPlay = (path) => admin.request.get(`${B}${path}`, { maxRedirects: 0 });
   // The fake provider's log of list requests ("get_vod_streams:11", "get_series:*", …); `clear` empties it after reading.
   const providerLists = async (clear = false) => (await fetch(`${PROV}/__lists${clear ? "?clear=1" : ""}`)).json();
+  // The film ids the hub asked get_vod_info for, since the last clear.
+  const providerInfos = async (clear = false) => (await fetch(`${PROV}/__info${clear ? "?clear=1" : ""}`)).json();
   // Reads a TV's answer without keeping it. Returns its status, the bytes read, and the error if reading broke off.
   async function drain(path) {
     const res = await fetch(`${B}${path}`);
@@ -712,6 +714,31 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect((await tvPlay(`/movie/${u}/${p}/7777.mkv`)).status() === 404, "unknown film played");
     expect((await tvPlay(`/movie/${u}/wrong/5001.mkv`)).status() === 401, "bad password not refused");
     return "302 for shown, 404 for hidden and unknown, 401 bad login; start recorded";
+  });
+  await step("A stored film plays with no info request on a start or a seek, and while the provider's API is down", async () => {
+    const { username: u, password: p } = living;
+    const play = (id) => tvPlay(`/movie/${u}/${p}/${id}.mkv`);
+    const redirected = (r, id) => r.status() === 302 && (r.headers()["location"] ?? "").startsWith(`${PROV}/movie/alice/pw1/${id}.mkv`);
+    // 5001 and 5003 were listed above, so each has a stored row: a start and two seeks each, none of them asks for info.
+    await providerInfos(true);
+    for (const id of ["5001", "5003"]) for (let i = 0; i < 3; i++) expect(redirected(await play(id), id), `film ${id} play ${i + 1} not redirected`);
+    const asked = await providerInfos(true);
+    expect(asked.length === 0, `provider info asked on plays of listed films: ${asked.join(", ")}`);
+    // The API down: a stored film still redirects to its stream link.
+    await fetch(`${PROV}/__fail?on=1`);
+    try {
+      expect(redirected(await play("5003"), "5003"), "stored film didn't play with the API down");
+      // Not stored yet, so its info is needed, and the API is down: refused, as before the table existed.
+      expect((await play("5004")).status() === 404, "unstored film played with the API down");
+    } finally {
+      await fetch(`${PROV}/__fail?on=0`);
+    }
+    // Back up: the first play of the unlisted film asks once and stores it; its later plays ask nothing.
+    await providerInfos(true);
+    for (let i = 0; i < 3; i++) expect(redirected(await play("5004"), "5004"), `unlisted film play ${i + 1} not redirected`);
+    const askedOnce = await providerInfos(true);
+    expect(JSON.stringify(askedOnce) === JSON.stringify(["5004"]), `info asked for the unlisted film: ${JSON.stringify(askedOnce)}`);
+    return "listed films: 6 plays, no info request; API down: stored film plays, unstored 404; unlisted: one info request, then none";
   });
   await step("Provider fails on films and series: the TV's answers, the sync message and the app's log keep the provider's login and server address out", async () => {
     const { username: u, password: p } = living;
