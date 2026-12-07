@@ -1,11 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
-import { DEFAULT_GROUP, MAX_CUSTOM_CHANNELS, channelMatcher, parseM3u } from "@/lib/channel-list";
+import { DEFAULT_GROUP, MAX_CUSTOM_CHANNELS, parseM3u } from "@/lib/channel-list";
 import { db } from "@/lib/db";
-import { requestGuideRefresh } from "@/lib/epg/refresh";
+import { findWanted, listEntries, savePlayerList } from "@/lib/ops/players";
 import { playerLogo } from "@/lib/logos";
 
 export type PickChannel = {
@@ -21,7 +20,6 @@ export type ListItem = ({ kind: "group"; name: string } | ({ kind: "channel" } &
 
 const SEARCH_LIMIT = 60;
 const CATEGORY_LIMIT = MAX_CUSTOM_CHANNELS;
-const GROUP_MAX = 40;
 
 const CHANNEL_SELECT = {
   id: true,
@@ -94,49 +92,8 @@ export async function findChannels(loginId: string, q: string, categoryId: strin
 /** Saves the list and the mode. Nothing reaches the TV before this. */
 export async function saveChannelList(loginId: string, custom: boolean, items: ListItem[]) {
   const admin = await requireAdmin();
-  const login = await loginFor(loginId);
-  // Headings apply to the channels after them.
-  let group: string | null = null;
-  const seen = new Set<string>();
-  const entries: { channelId: string | null; name: string; categoryName: string | null; group: string | null }[] = [];
-  for (const it of items) {
-    if (it.kind === "group") {
-      group = it.name.trim().slice(0, GROUP_MAX) || null;
-      continue;
-    }
-    if (it.channelId && seen.has(it.channelId)) continue;
-    if (it.channelId) seen.add(it.channelId);
-    entries.push({ channelId: it.channelId, name: String(it.name).slice(0, 200), categoryName: it.category, group });
-  }
-  if (entries.length > MAX_CUSTOM_CHANNELS) return { error: `A player's list can have up to ${MAX_CUSTOM_CHANNELS} channels.` };
-  if (custom && entries.length === 0) return { error: "Add at least one channel, or choose “Same as the playlist”." };
-
-  // Only this playlist's channels; anything else is kept as a missing entry.
-  const ids = entries.map((e) => e.channelId).filter((x): x is string => !!x);
-  const real = await db.channel.findMany({ where: { id: { in: ids }, sourceId: login.sourceId }, select: { id: true, name: true, category: { select: { name: true } } } });
-  const byId = new Map(real.map((c) => [c.id, c]));
-
-  await db.$transaction([
-    db.playerChannel.deleteMany({ where: { loginId } }),
-    db.playerChannel.createMany({
-      data: entries.map((e, position) => {
-        const c = e.channelId ? byId.get(e.channelId) : undefined;
-        return {
-          loginId,
-          position,
-          group: e.group,
-          channelId: c?.id ?? null,
-          // The provider's name (not a rename) so it can be found again by name.
-          name: c?.name ?? e.name,
-          categoryName: c ? (c.category?.name ?? null) : e.categoryName,
-        };
-      }),
-    }),
-    db.playerLogin.update({ where: { id: loginId }, data: { customList: custom } }),
-  ]);
-  await audit(admin.userId, "player_login.channels", loginId, { custom, channels: entries.length });
-  // Listed channels hidden on the playlist need their guide stored too.
-  if (custom) await requestGuideRefresh(login.sourceId);
+  const saved = await savePlayerList(admin.userId, loginId, custom, listEntries(items));
+  if ("error" in saved) return { error: saved.error };
   revalidatePath("/admin/users");
   revalidatePath(`/admin/players/${loginId}/channels`);
   return { ok: true as const };
@@ -150,17 +107,7 @@ async function toItems(
   wanted: { name: string; category: string | null; group: string | null; hubId?: number | null }[],
 ) {
   const login = await loginFor(loginId);
-  const matcher = await channelMatcher(login.sourceId);
-  const used = new Set<string>();
-  const found: { id: string; group: string | null }[] = [];
-  const missing: string[] = [];
-  for (const w of wanted.slice(0, MAX_CUSTOM_CHANNELS)) {
-    const c = matcher.find(w, used);
-    if (c) {
-      used.add(c.id);
-      found.push({ id: c.id, group: w.group });
-    } else missing.push(w.name);
-  }
+  const { found, missing, cut } = await findWanted(login.sourceId, wanted);
   const rows = await db.channel.findMany({ where: { id: { in: found.map((f) => f.id) } }, select: CHANNEL_SELECT });
   const byId = new Map(rows.map((r) => [r.id, r]));
   const items: ListItem[] = [];
@@ -174,7 +121,7 @@ async function toItems(
     }
     items.push({ kind: "channel", key: key(), ...toPick(byId.get(f.id)!, login.source.preferFreeLogos) });
   }
-  return { items, missing, cut: Math.max(0, wanted.length - MAX_CUSTOM_CHANNELS) };
+  return { items, missing, cut };
 }
 
 /** Reads an .m3u file (an export from here or any other app's) into the editor. Saves nothing. */

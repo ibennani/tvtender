@@ -7,13 +7,11 @@ import { relinkLists } from "@/lib/channel-list";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
-import { categoryGroup } from "@/lib/categories";
-import { encryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
+import { applyBulkCategories, showCategories, skipCategories } from "@/lib/ops/categories";
+import { categoryGroup } from "@/lib/categories";
+import { createPlayer, revokePlayer } from "@/lib/ops/players";
 import { requestGuideRefresh } from "@/lib/epg/refresh";
-import { isSyncRunning, startChannelSync } from "@/lib/sync";
-import { generatePlayerPassword, generatePlayerUsername } from "@/lib/player";
-import { userLabel } from "@/lib/users";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -22,47 +20,26 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 export async function createPlayerLogin(formData: FormData) {
   const admin = await requireAdmin();
   const sourceId = str(formData, "sourceId");
-  const name = str(formData, "name").slice(0, 60) || "TV";
   const userId = str(formData, "userId");
-  const source = await db.source.findUniqueOrThrow({ where: { id: sourceId }, include: { owner: true } });
-  // Players belong to a person. From People, picking an unassigned playlist gives it to that person;
-  // from the playlist's own page an unassigned playlist must be given to someone first.
-  let owner = source.owner;
-  let claimed = false;
-  if (!owner && userId) {
-    const n = await db.source.updateMany({ where: { id: sourceId, ownerUserId: null }, data: { ownerUserId: userId } });
-    if (n.count === 0) redirect(`/admin/users?error=move#user-${userId}`);
-    await db.playerLogin.deleteMany({ where: { sourceId, revokedAt: { not: null } } });
-    await audit(admin.userId, "source.assign", sourceId, { from: null, to: userId, via: "player" });
-    owner = await db.user.findUniqueOrThrow({ where: { id: userId } });
-    claimed = true;
+  const made = await createPlayer(admin.userId, { sourceId, name: str(formData, "name"), userId });
+  if ("error" in made) {
+    if (made.error === "not_found") redirect("/admin/sources");
+    if (made.error === "move") redirect(`/admin/users?error=move#user-${userId}`);
+    redirect(`/admin/sources/${sourceId}?error=unassigned#owner`);
   }
-  if (!owner) redirect(`/admin/sources/${sourceId}?error=unassigned#owner`);
-  if (userId && owner.id !== userId) redirect(`/admin/users?error=move#user-${userId}`);
-
-  const login = await db.playerLogin.create({
-    data: {
-      userId: owner.id,
-      sourceId,
-      name,
-      username: await generatePlayerUsername(userLabel(owner)),
-      passwordEnc: encryptSecret(generatePlayerPassword()),
-    },
-  });
-  await audit(admin.userId, "player_login.create", login.id, { sourceId, name });
+  const { login, claimed } = made;
   if (claimed) {
     revalidatePath("/admin/sources");
     revalidatePath("/admin");
   }
-  if (str(formData, "back") === "users") redirect(`/admin/users?ok=${claimed ? "tvClaimed" : "tv"}&tv=${login.id}#user-${owner.id}`);
+  if (str(formData, "back") === "users") redirect(`/admin/users?ok=${claimed ? "tvClaimed" : "tv"}&tv=${login.id}#user-${login.userId}`);
   redirect(`/admin/sources/${sourceId}/players?ok=login`);
 }
 
 export async function revokePlayerLogin(formData: FormData) {
   const admin = await requireAdmin();
   const id = str(formData, "id");
-  const login = await db.playerLogin.update({ where: { id }, data: { revokedAt: new Date() } });
-  await audit(admin.userId, "player_login.revoke", id);
+  const login = await revokePlayer(admin.userId, id);
   revalidatePath(`/admin/sources/${login.sourceId}`);
   revalidatePath("/admin/users");
 }
@@ -132,30 +109,6 @@ export async function movePlayerLogin(formData: FormData) {
 
 // ---------- Categories ----------
 
-/**
- * "Don't import": the categories stay listed (hidden) but their channels are deleted now and skipped by
- * every sync. Own-list entries for those channels show as missing until the category is imported again.
- */
-async function skipCategories(sourceId: string, ids: string[]) {
-  if (!ids.length) return 0;
-  const [res] = await db.$transaction([
-    db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: true, skipped: true } }),
-    db.channel.deleteMany({ where: { sourceId, categoryId: { in: ids } } }),
-  ]);
-  // A sync already under way read the old choices and may write these channels back: run it again.
-  if (isSyncRunning(sourceId)) startChannelSync(sourceId, true);
-  return res.count;
-}
-
-/** Shows categories, importing the ones that weren't (their channels arrive with a sync started now). */
-async function showCategories(sourceId: string, ids: string[]) {
-  if (!ids.length) return 0;
-  const imported = await db.category.count({ where: { sourceId, id: { in: ids }, skipped: true } });
-  const res = await db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: false, skipped: false } });
-  if (imported) startChannelSync(sourceId, true);
-  return res.count;
-}
-
 /** "Don't import any hidden category": the one-click clean-up. */
 export async function skipHiddenCategories(formData: FormData) {
   const admin = await requireAdmin();
@@ -177,24 +130,14 @@ export async function bulkCategories(formData: FormData) {
   const q = str(formData, "q");
   const group = str(formData, "group");
   const mode = str(formData, "mode");
-  const hidden = mode !== "show";
   const scope = str(formData, "scope");
-  const terms = q.toLowerCase().split(",").map((t) => t.trim()).filter(Boolean);
-  const matches = (name: string) => terms.length === 0 || terms.some((t) => name.toLowerCase().includes(t));
-
-  const cats = await db.category.findMany({ where: { sourceId }, select: { id: true, name: true } });
-  const ids = cats
-    .filter((c) => !group || categoryGroup(c.name) === group)
-    .filter((c) => (scope === "others" ? terms.length > 0 && !matches(c.name) : scope === "all" || matches(c.name)))
-    .map((c) => c.id);
-  const count =
-    mode === "skip"
-      ? await skipCategories(sourceId, ids)
-      : mode === "show"
-        ? await showCategories(sourceId, ids)
-        : (await db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: true } })).count;
-  await audit(admin.userId, "categories.bulk", sourceId, { q, group, hidden, mode, scope, count });
-  await requestGuideRefresh(sourceId);
+  const { count } = await applyBulkCategories(admin.userId, {
+    sourceId,
+    q,
+    group,
+    mode: mode === "skip" || mode === "show" ? mode : "hide",
+    scope,
+  });
   const back = new URLSearchParams({
     ...(group ? { group } : {}),
     ...(q ? { q } : {}),
