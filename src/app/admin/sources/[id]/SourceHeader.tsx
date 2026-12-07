@@ -1,5 +1,5 @@
 // The header every playlist tab shares: back link, name and status, Sync/Test buttons, the page's
-// messages, and the tabs (Overview · Players · Categories · Guide · Logos · Settings).
+// messages, and the tabs (Overview · Players · Categories · Films & series (Xtream) · Guide · Logos · Settings).
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -16,7 +16,7 @@ import type { GuideStats } from "@/components/GuideCoverage";
 import { syncSourceAction, testSourceAction } from "../actions";
 import { AutoRefresh } from "../AutoRefresh";
 
-export type SourceTab = "overview" | "players" | "categories" | "guide" | "logos" | "settings";
+export type SourceTab = "overview" | "players" | "categories" | "films" | "guide" | "logos" | "settings";
 
 const ERRORS: Record<string, string> = {
   test: "Connection test failed. See the error below.",
@@ -90,6 +90,8 @@ export async function SourceHeader({ id, tab, messages = {} }: { id: string; tab
     { key: "overview", label: "Overview", href: `/admin/sources/${id}` },
     { key: "players", label: "Players", href: `/admin/sources/${id}/players`, n: String(source._count.playerLogins) },
     { key: "categories", label: "Categories", href: `/admin/sources/${id}/categories`, n: `${visibleCategories}/${source._count.categories}` },
+    // Xtream playlists only: the films and series picker lives under this tab.
+    ...(source.type === "XTREAM" ? [{ key: "films" as const, label: "Films & series", href: `/admin/sources/${id}/vod` }] : []),
     { key: "guide", label: "Guide", href: `/admin/sources/${id}/guide`, n: guidePct },
     { key: "logos", label: "Logos", href: `/admin/sources/${id}/logos` },
     { key: "settings", label: "Settings", href: `/admin/sources/${id}/settings` },
