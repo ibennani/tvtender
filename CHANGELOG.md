@@ -2,7 +2,7 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
-## Unreleased
+## 0.8.6 (2026-12-08)
 
 - Settings → Network: choose how TVs reach the server in the browser instead of in the installer (only at home, other homes over HTTPS or Tailscale, or your own reverse proxy). It checks the setup (ports, domain, Cloudflare's orange cloud, Tailscale), lists what to do on the router, and switches after you type your password again. Then you have 5 minutes to press Keep, on the old address or the new one; if you don't, or the new setup doesn't start, the previous one comes back by itself and an alert says why. Shows whether the HTTPS certificate works (#25).
 - Installer: no questions on a home network. TV Tender starts on that network and everything else is chosen in Settings → Network. On a VPS it still asks how players connect, so plain http never faces the internet. `--reconfigure`, `SERVER=`, `PLAYERS=` and `DOMAIN=` work as before.
