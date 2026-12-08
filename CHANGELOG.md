@@ -2,6 +2,11 @@
 
 What changed in each release. Updating: run the installer again (see the README).
 
+## 0.8.5 (2026-12-08)
+
+- Preview a guide feed before adding it: a Preview button next to Add feed (Admin → EPG, the free-feed presets, and a playlist's own feeds). It downloads the feed once and shows how many channels would get a guide, how many already have one (the feed would only be a backup), the feed's size and how far ahead its listings go, a row per playlist and a few examples with what's on now. Then Add this feed or Cancel; nothing is stored until you add it. One preview runs at a time, never alongside a guide refresh (#23, #24).
+- AGENTS.md: notes for AI coding agents working on the code.
+
 ## 0.8.4 (2026-12-07)
 
 - Memory: the app caps glibc malloc arenas (`MALLOC_ARENA_MAX=2` in install/docker-compose.yml), so memory from a guide refresh is handed back instead of staying reserved. On a playlist with ~57,000 channels a guide refresh no longer gets the app killed under the 448 MB limit (#19, #22). Takes effect when you run the installer again, which updates docker-compose.yml.
