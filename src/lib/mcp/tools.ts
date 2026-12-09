@@ -14,8 +14,8 @@ import { db } from "../db";
 import { guideStatus, startGuideRefresh } from "../epg/refresh";
 import { addressSecrets, redactLogin } from "../redact";
 import { visibleChannelWhere } from "../player";
-import { applyBulkCategories } from "../ops/categories";
-import { copyPlayerList, createPlayer, entriesFor, GROUP_MAX, renamePlayer, revokePlayer, savePlayerList } from "../ops/players";
+import { applyBulkCategories, getNewCategorySettings, setNewCategorySettings } from "../ops/categories";
+import { copyPlayerList, createPlayer, deletePlayer, entriesFor, GROUP_MAX, renamePlayer, revokePlayer, savePlayerList } from "../ops/players";
 import { startPlaylistSync } from "../ops/sync";
 import { setPlayerVod, setSourceVod, setVodCategoriesHidden } from "../ops/vod";
 import { appVersion } from "../version";
@@ -36,6 +36,8 @@ const MESSAGES: Record<string, string> = {
   unassigned: "That playlist has no owner. Give the player a userId (a person) to assign it to.",
   move: "That playlist belongs to another person.",
   not_xtream: "Films and series are only for Xtream playlists.",
+  not_revoked: "Revoke the player first (revoke_player). Only a revoked player can be deleted. Nothing was changed.",
+  nothing_to_set: "Give live and/or filmsAndSeries. Nothing was changed.",
 };
 
 const id = z.string().min(1).max(64);
@@ -121,18 +123,20 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
 
   add(
     "list_categories",
-    "Categories of a playlist. kind: live (channel groups), films or series. q: comma-separated words, any matches. Paged.",
+    "Categories of a playlist. kind: live (channel groups), films or series. q: comma-separated words, any matches. hidden: true for hidden only, false for shown only. Paged.",
     {
       sourceId: id,
       kind: z.enum(["live", "films", "series"]),
       q: z.string().max(200).optional(),
+      hidden: z.boolean().optional(),
       page: z.number().int().min(1).max(10_000).optional(),
       pageSize: z.number().int().min(1).max(200).optional(),
     },
-    async ({ sourceId, kind, q, page = 1, pageSize = 100 }) => {
+    async ({ sourceId, kind, q, hidden, page = 1, pageSize = 100 }) => {
       const skip = (page - 1) * pageSize;
+      const hiddenWhere = hidden === undefined ? {} : { hidden };
       if (kind === "live") {
-        const where = { sourceId, ...nameTerms(q) };
+        const where = { sourceId, ...nameTerms(q), ...hiddenWhere };
         const [total, rows] = await Promise.all([
           db.category.count({ where }),
           db.category.findMany({
@@ -145,7 +149,7 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
         ]);
         return { total, page, pages: Math.max(1, Math.ceil(total / pageSize)), items: rows.map((c) => ({ ...c, group: categoryGroup(c.name) })) };
       }
-      const where = { sourceId, kind: kind === "films" ? ("FILM" as const) : ("SERIES" as const), ...nameTerms(q) };
+      const where = { sourceId, kind: kind === "films" ? ("FILM" as const) : ("SERIES" as const), ...nameTerms(q), ...hiddenWhere };
       const [total, rows] = await Promise.all([
         db.vodCategory.count({ where }),
         db.vodCategory.findMany({ where, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], skip, take: pageSize, select: { id: true, name: true, hidden: true } }),
@@ -349,6 +353,36 @@ export function registerTools(server: McpServer, ctx: ToolContext) {
       if (scope === "others") throw new Refuse("scope others only works for live channel categories.");
       const res = await setVodCategoriesHidden(actor, { sourceId, kind: kind === "films" ? "FILM" : "SERIES", hidden: mode === "hide", q, ids }, via);
       return { ok: true, changed: res.count };
+    },
+    true,
+  );
+
+  add(
+    "get_new_category_settings",
+    "What a playlist does with categories that first appear in a sync. live: visible, hidden, or skip (not imported). filmsAndSeries: hidden or visible (one setting for both).",
+    { sourceId: id },
+    async ({ sourceId }) => getNewCategorySettings(sourceId),
+  );
+
+  add(
+    "set_new_category_settings",
+    "Change what new categories do, per playlist. live: visible | hidden | skip (skip = not imported). filmsAndSeries: visible | hidden. Give at least one. Only the given setting changes; it applies to categories that appear in later syncs.",
+    { sourceId: id, live: z.enum(["visible", "hidden", "skip"]).optional(), filmsAndSeries: z.enum(["visible", "hidden"]).optional() },
+    async ({ sourceId, live, filmsAndSeries }) => {
+      if (!live && !filmsAndSeries) throw new Refuse("Give live and/or filmsAndSeries. Nothing was changed.");
+      return setNewCategorySettings(actor, sourceId, { live, filmsAndSeries }, via);
+    },
+    true,
+  );
+
+  add(
+    "delete_player",
+    "Delete a player completely: its TV login, watch history, own channel list and channel ids. Only a revoked player can be deleted (revoke_player first). Cannot be undone.",
+    { loginId: id },
+    async ({ loginId }) => {
+      const res = await deletePlayer(actor, loginId, via);
+      if ("error" in res) return res;
+      return { ok: true, deleted: true, name: res.name };
     },
     true,
   );

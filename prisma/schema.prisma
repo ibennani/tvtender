@@ -136,6 +136,9 @@ model Source {
   /// Films & series (Xtream only). Off until an admin turns it on. Only the categories are stored; titles
   /// are passed through from the provider (see src/lib/vod.ts).
   vodEnabled        Boolean    @default(false)
+  /// When true (the default), films and series categories that first appear in a sync start hidden. False: they
+  /// start shown. Live categories have their own setting (hideNewCategories / skipNewCategories).
+  vodHideNewCategories Boolean @default(true)
   /// Set when visible channels change; the scheduler then refreshes the guide early.
   guideRequestedAt  DateTime?
   createdAt         DateTime   @default(now())

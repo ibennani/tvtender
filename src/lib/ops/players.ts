@@ -85,6 +85,25 @@ export async function revokePlayer(actorId: string, loginId: string, via?: Via) 
   return login;
 }
 
+/**
+ * Deletes a revoked player with its watch history, own list and channel ids, in one transaction. Same rule as
+ * the web UI's delete: only a revoked player can go. The revoked check is repeated inside the transaction.
+ */
+export async function deletePlayer(actorId: string, loginId: string, via?: Via) {
+  const res = await db.$transaction(async (tx) => {
+    const login = await tx.playerLogin.findUnique({ where: { id: loginId }, select: { name: true, revokedAt: true } });
+    if (!login) return { error: "not_found" } as const;
+    if (!login.revokedAt) return { error: "not_revoked" } as const;
+    await tx.playerEvent.deleteMany({ where: { loginId } });
+    await tx.playerChannel.deleteMany({ where: { loginId } });
+    await tx.tvChannelId.deleteMany({ where: { loginId } });
+    await tx.playerLogin.delete({ where: { id: loginId } });
+    return { ok: true as const, name: login.name };
+  });
+  if ("ok" in res) await audit(actorId, "player_login.delete", loginId, { name: res.name, ...meta(via) });
+  return res;
+}
+
 /** Renames a player. Only the MCP tool uses it: the web UI has no rename yet. */
 export async function renamePlayer(actorId: string, loginId: string, name: string, via?: Via) {
   const clean = name.trim().slice(0, NAME_MAX);
