@@ -33,6 +33,53 @@ export async function showCategories(sourceId: string, ids: string[]) {
   return res.count;
 }
 
+/** What a playlist does with categories that first appear in a sync. Live uses visible/hidden/skip (as the web UI does). */
+export type NewLiveMode = "visible" | "hidden" | "skip";
+export type NewVodMode = "visible" | "hidden";
+
+async function readNewCategorySettings(sourceId: string) {
+  const s = await db.source.findUnique({
+    where: { id: sourceId },
+    select: { hideNewCategories: true, skipNewCategories: true, vodHideNewCategories: true },
+  });
+  if (!s) return null;
+  return {
+    live: (s.skipNewCategories ? "skip" : s.hideNewCategories ? "hidden" : "visible") as NewLiveMode,
+    filmsAndSeries: (s.vodHideNewCategories ? "hidden" : "visible") as NewVodMode,
+  };
+}
+
+/** The playlist's "new categories start …" settings: live, and films & series (one setting for both). */
+export async function getNewCategorySettings(sourceId: string) {
+  const res = await readNewCategorySettings(sourceId);
+  return res ?? ({ error: "not_found" } as const);
+}
+
+/** Changes one or both of the settings above. Only the given ones change. */
+export async function setNewCategorySettings(
+  actorId: string,
+  sourceId: string,
+  input: { live?: NewLiveMode; filmsAndSeries?: NewVodMode },
+  via?: Via,
+) {
+  const exists = await db.source.findUnique({ where: { id: sourceId }, select: { id: true } });
+  if (!exists) return { error: "not_found" } as const;
+  const data: { hideNewCategories?: boolean; skipNewCategories?: boolean; vodHideNewCategories?: boolean } = {};
+  if (input.live) {
+    data.hideNewCategories = input.live === "hidden";
+    data.skipNewCategories = input.live === "skip";
+  }
+  if (input.filmsAndSeries) data.vodHideNewCategories = input.filmsAndSeries === "hidden";
+  if (!Object.keys(data).length) return { error: "nothing_to_set" } as const;
+  await db.source.update({ where: { id: sourceId }, data });
+  await audit(actorId, "categories.newDefault", sourceId, {
+    live: input.live ?? null,
+    filmsAndSeries: input.filmsAndSeries ?? null,
+    ...meta(via),
+  });
+  return { ok: true as const, ...(await readNewCategorySettings(sourceId))! };
+}
+
 export type BulkMode = "show" | "hide" | "skip";
 
 /**
