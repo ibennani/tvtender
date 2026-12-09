@@ -282,17 +282,20 @@ function filmRow(filmId: string, data: Record<string, unknown>): StoredFilm {
  * little. A failure is logged and doesn't stop the list or the play: the film is then asked of the provider.
  */
 async function storeFilms(sourceId: string, films: StoredFilm[]) {
-  // One row per film in a statement: the upsert below can't touch the same row twice.
-  const rows = [...new Map(films.map((f) => [f.filmId, f])).values()];
-  if (!rows.length) return;
+  if (!films.length) return;
+  // One JSON parameter, unpacked by Postgres: Node holds no per-column arrays or maps of the rows.
+  const json = JSON.stringify(films.map((f) => ({ f: f.filmId, c: f.category, l: f.label })));
   try {
+    // One statement per call (one pull of at most 500 films). Only a film that is new or whose category or label
+    // changed is written: the WHERE of the conflict clause is checked before the row is updated, so an unchanged
+    // film isn't rewritten. DISTINCT ON keeps one row per film: a statement can't change the same row twice.
     await db.$executeRaw`
       INSERT INTO "VodFilm" ("sourceId", "filmId", "category", "label")
-      SELECT ${sourceId}::text, f, c, l
-      FROM unnest(${rows.map((r) => r.filmId)}::text[], ${rows.map((r) => r.category)}::text[], ${rows.map((r) => r.label)}::text[]) AS t(f, c, l)
+      SELECT DISTINCT ON (r.f) ${sourceId}::text, r.f, r.c, r.l
+      FROM jsonb_to_recordset(${json}::jsonb) AS r(f text, c text, l text)
       ON CONFLICT ("sourceId", "filmId") DO UPDATE
         SET "category" = EXCLUDED."category", "label" = EXCLUDED."label"
-        WHERE "VodFilm"."category" IS DISTINCT FROM EXCLUDED."category" OR "VodFilm"."label" IS DISTINCT FROM EXCLUDED."label"`;
+        WHERE ("VodFilm"."category", "VodFilm"."label") IS DISTINCT FROM (EXCLUDED."category", EXCLUDED."label")`;
   } catch {
     console.error("[vod] films not stored");
   }
