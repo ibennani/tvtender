@@ -52,26 +52,38 @@ async function readFeedCache(feedId: string): Promise<FeedCache | null> {
 }
 const writeFeedCache = (feedId: string, meta: FeedCache) => writeFile(cacheMeta(feedId), JSON.stringify(meta));
 
-let running = false;
-let rerun = false;
-let lastRunAt = 0;
-let progress = "";
-/** Where a running refresh is, for the progress card on Admin → EPG. Phase 1 download, 2 match, 3 store. */
-let step = { phase: 0, at: 0, of: 0, item: "", startedAt: 0 };
-/** How the last refresh went. */
-let lastRun: { tookMs: number; feeds: number; failed: string[] } | null = null;
+type GuideState = {
+  running: boolean;
+  rerun: boolean;
+  lastRunAt: number;
+  progress: string;
+  /** Where a running refresh is, for the progress card on Admin → EPG. Phase 1 download, 2 match, 3 store. */
+  step: { phase: number; at: number; of: number; item: string; startedAt: number };
+  /** How the last refresh went. */
+  lastRun: { tookMs: number; feeds: number; failed: string[] } | null;
+};
+// On globalThis, not module-level: Next.js gives each route its own copy of this module, so the admin pages
+// and /mcp would otherwise see different state (MCP showed no last run), and two refreshes could run at once.
+const G: GuideState = ((globalThis as { __tvtGuideState?: GuideState }).__tvtGuideState ??= {
+  running: false,
+  rerun: false,
+  lastRunAt: 0,
+  progress: "",
+  step: { phase: 0, at: 0, of: 0, item: "", startedAt: 0 },
+  lastRun: null,
+});
 const setStep = (phase: number, at: number, of: number, item: string, text: string) => {
-  step = { ...step, phase, at, of, item };
-  progress = text;
+  G.step = { ...G.step, phase, at, of, item };
+  G.progress = text;
 };
 
 export function guideStatus() {
   return {
-    running,
-    progress,
-    lastRunAt: lastRunAt ? new Date(lastRunAt) : null,
-    step: running ? step : null,
-    lastRun,
+    running: G.running,
+    progress: G.progress,
+    lastRunAt: G.lastRunAt ? new Date(G.lastRunAt) : null,
+    step: G.running ? G.step : null,
+    lastRun: G.lastRun,
   };
 }
 
@@ -294,17 +306,17 @@ async function matchSource(sourceId: string, startedAt: Date, note: string): Pro
 
 /** Full refresh of every feed and every source. Concurrent calls queue one re-run. */
 export async function refreshGuides(): Promise<void> {
-  if (running) {
-    rerun = true;
+  if (G.running) {
+    G.rerun = true;
     return;
   }
   if (previewing) {
     afterPreview = true;
     return;
   }
-  running = true;
+  G.running = true;
   const startedAt = new Date();
-  step = { phase: 1, at: 0, of: 0, item: "", startedAt: startedAt.getTime() };
+  G.step = { phase: 1, at: 0, of: 0, item: "", startedAt: startedAt.getTime() };
   const failed = new Set<string>();
   let feedCount = 0;
   await loadGuideSettings().catch((err) => console.error("[guide] settings", err)); // days kept, logo library, ignore words
@@ -416,12 +428,12 @@ export async function refreshGuides(): Promise<void> {
     console.error("[guide] refresh failed:", err);
   } finally {
     clearInterval(sampler);
-    running = false;
-    progress = "";
-    lastRunAt = Date.now();
-    lastRun = { tookMs: lastRunAt - startedAt.getTime(), feeds: feedCount, failed: [...failed] };
-    if (rerun) {
-      rerun = false;
+    G.running = false;
+    G.progress = "";
+    G.lastRunAt = Date.now();
+    G.lastRun = { tookMs: G.lastRunAt - startedAt.getTime(), feeds: feedCount, failed: [...failed] };
+    if (G.rerun) {
+      G.rerun = false;
       void refreshGuides();
     }
   }
@@ -458,11 +470,11 @@ async function quickRefresh(sourceIds: string[]): Promise<boolean> {
     if (c) caches.set(f.id, c);
   }
   if (!caches.size) return false;
-  if (running || previewing) return true; // a refresh started while the caches were read: it covers this request
+  if (G.running || previewing) return true; // a refresh started while the caches were read: it covers this request
 
-  running = true;
+  G.running = true;
   const startedAt = new Date();
-  step = { phase: 2, at: 0, of: 0, item: "", startedAt: startedAt.getTime() };
+  G.step = { phase: 2, at: 0, of: 0, item: "", startedAt: startedAt.getTime() };
   try {
     await loadGuideSettings().catch((err) => console.error("[guide] settings", err));
     const wanted = new Map<string, Set<string>>();
@@ -497,10 +509,10 @@ async function quickRefresh(sourceIds: string[]): Promise<boolean> {
   } catch (err) {
     console.error("[guide] quick update failed:", err);
   } finally {
-    running = false;
-    progress = "";
-    if (rerun) {
-      rerun = false;
+    G.running = false;
+    G.progress = "";
+    if (G.rerun) {
+      G.rerun = false;
       void refreshGuides();
     }
   }
@@ -509,12 +521,12 @@ async function quickRefresh(sourceIds: string[]): Promise<boolean> {
 
 /** Called from the scheduler tick. */
 export async function runDueGuides() {
-  if (running || previewing) return;
+  if (G.running || previewing) return;
   const requested = await db.source.findMany({
     where: { guideRequestedAt: { lt: new Date(Date.now() - REQUEST_DEBOUNCE_MS) } },
     select: { id: true },
   });
-  if (!requested.length && Date.now() - lastRunAt < MIN_GAP_MS) return;
+  if (!requested.length && Date.now() - G.lastRunAt < MIN_GAP_MS) return;
   const stale = await db.epgSource.findFirst({
     where: {
       enabled: true,
