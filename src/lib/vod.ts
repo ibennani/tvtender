@@ -26,11 +26,12 @@ export type VodSyncResult = {
 
 /**
  * Reads film and series categories during a channel sync and stores them. A category already known keeps
- * its hidden choice; a new one starts hidden, so nothing shows until an admin picks it. A provider that
+ * its hidden choice; a new one starts hidden unless the playlist says otherwise (vodHideNewCategories). A provider that
  * doesn't answer the list keeps what was stored before, so one failed call never empties the picker.
  */
 export async function syncVodCategories(sourceId: string, source: SourceWithUrls): Promise<VodSyncResult> {
   const result: VodSyncResult = { kinds: [], problems: [] };
+  const { vodHideNewCategories } = await db.source.findUniqueOrThrow({ where: { id: sourceId }, select: { vodHideNewCategories: true } });
   for (const kind of ["FILM", "SERIES"] as const) {
     let cats;
     try {
@@ -55,7 +56,7 @@ export async function syncVodCategories(sourceId: string, source: SourceWithUrls
     if (exts.length) {
       await db.$executeRaw`
         INSERT INTO "VodCategory" ("id", "sourceId", "kind", "extId", "name", "sortOrder", "hidden", "lastSeenAt")
-        SELECT gen_random_uuid()::text, ${sourceId}::text, ${kind}::"VodKind", e, n, o, true, now()
+        SELECT gen_random_uuid()::text, ${sourceId}::text, ${kind}::"VodKind", e, n, o, ${vodHideNewCategories}::boolean, now()
         FROM unnest(${exts}::text[], ${names}::text[], ${orders}::int[]) AS t(e, n, o)
         ON CONFLICT ("sourceId", "kind", "extId") DO UPDATE
           SET "name" = EXCLUDED."name", "sortOrder" = EXCLUDED."sortOrder", "lastSeenAt" = now()`;
