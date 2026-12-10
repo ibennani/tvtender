@@ -289,10 +289,12 @@ async function storeFilms(sourceId: string, films: StoredFilm[]) {
     // One statement per call (one pull of at most 500 films). Only a film that is new or whose category or label
     // changed is written: the WHERE of the conflict clause is checked before the row is updated, so an unchanged
     // film isn't rewritten. DISTINCT ON keeps one row per film: a statement can't change the same row twice.
+    // If a pull repeats a film, the last one in the list wins (as the old Map did): ORDER BY the list position.
     await db.$executeRaw`
       INSERT INTO "VodFilm" ("sourceId", "filmId", "category", "label")
       SELECT DISTINCT ON (r.f) ${sourceId}::text, r.f, r.c, r.l
-      FROM jsonb_to_recordset(${json}::jsonb) AS r(f text, c text, l text)
+      FROM ROWS FROM (jsonb_to_recordset(${json}::jsonb) AS (f text, c text, l text)) WITH ORDINALITY AS r(f, c, l, pos)
+      ORDER BY r.f, r.pos DESC
       ON CONFLICT ("sourceId", "filmId") DO UPDATE
         SET "category" = EXCLUDED."category", "label" = EXCLUDED."label"
         WHERE ("VodFilm"."category", "VodFilm"."label") IS DISTINCT FROM (EXCLUDED."category", EXCLUDED."label")`;
