@@ -957,6 +957,47 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(other.status() === 200, `another address was blocked too: HTTP ${other.status()}`);
     return `429 after 10 wrong logins (Retry-After ${retry} s); right logins still work; other addresses unaffected`;
   });
+  let hdhrAddress = "";
+  await step("HDHomeRun address: discover, lineup, device description and stream redirect; a wrong token is refused", async () => {
+    await page.goto(`${B}/admin/users`);
+    // The copy field's input holds the address (its button's label also says HDHomeRun, so not by label).
+    const addr = (await playerRow("Mom", "Living room").locator("input[readonly]").evaluateAll((els) => els.map((e) => e.value))).find((v) => v.includes("/hdhr/")) ?? "";
+    const m = /\/hdhr\/([0-9a-f]{64})$/.exec(addr);
+    expect(m, `no HDHomeRun address on the player's card: ${addr.slice(0, 60)}`);
+    hdhrAddress = `${B}/hdhr/${m[1]}`;
+    const H = hdhrAddress;
+    const q = `username=${living.username}&password=${living.password}`;
+    const api = await (await admin.request.get(`${B}/player_api.php?${q}`)).json();
+
+    const disc = await (await admin.request.get(`${H}/discover.json`)).json();
+    expect(/^[0-9A-F]{8}$/.test(disc.DeviceID), `DeviceID ${disc.DeviceID}`);
+    expect(disc.LineupURL === `${H}/lineup.json` && disc.BaseURL === H, `URLs ${disc.BaseURL} ${disc.LineupURL}`);
+    expect(disc.TunerCount === Number(api.user_info.max_connections), `TunerCount ${disc.TunerCount} vs provider ${api.user_info.max_connections}`);
+
+    const status = await (await admin.request.get(`${H}/lineup_status.json`)).json();
+    expect(status.ScanInProgress === 0 && Array.isArray(status.SourceList), "lineup_status wrong");
+
+    const xml = await admin.request.get(`${H}/device.xml`);
+    const xt = await xml.text();
+    expect(xml.status() === 200 && xt.includes("<modelNumber>HDHR3-CC</modelNumber>") && xt.includes(`uuid:${disc.DeviceID}`), "device.xml wrong");
+
+    const lineup = await (await admin.request.get(`${H}/lineup.json`)).json();
+    expect(Array.isArray(lineup) && lineup.length > 0, `lineup has ${lineup.length} entries`);
+    const numbers = lineup.map((c) => c.GuideNumber);
+    expect(numbers.every((n) => n) && new Set(numbers).size === numbers.length, "GuideNumbers empty or repeated");
+    expect(!lineup.some((c) => /BBC One/.test(c.GuideName)), "hidden channel in the lineup");
+    expect(lineup.every((c) => c.URL.startsWith(`${H}/auto/v`)), "stream URL not on this address");
+
+    const first = await admin.request.get(lineup[0].URL, { maxRedirects: 0 });
+    const loc = first.headers()["location"] ?? "";
+    expect(first.status() === 302 && loc.startsWith(`${PROV}/live/alice/pw1/`), `stream -> ${first.status()} ${loc}`);
+
+    const bad = await admin.request.get(`${B}/hdhr/${"0".repeat(64)}/discover.json`);
+    expect(bad.status() === 401, `unknown token: HTTP ${bad.status()}`);
+    const none = await admin.request.get(`${H}/nothing.json`);
+    expect(none.status() === 404, `unknown file: HTTP ${none.status()}`);
+    return `${lineup.length} channels, ${disc.TunerCount} tuner(s), stream redirects to the provider`;
+  });
   await step("Own channel list for a player: pick, group, order, export and load back", async () => {
     const q = `username=${living.username}&password=${living.password}`;
     await page.goto(`${B}/admin/users`);
@@ -1831,6 +1872,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(!new URL(page.url()).searchParams.has("ok"), "dismissing the message left ?ok= in the address");
     const api = await (await admin.request.get(`${B}/player_api.php?username=${living.username}&password=${living.password}`)).json().catch(() => ({}));
     expect(Number(api.user_info?.auth ?? 0) !== 1, "deleted player still works");
+    if (hdhrAddress) {
+      const gone = await admin.request.get(`${hdhrAddress}/discover.json`);
+      expect(gone.status() === 401, `deleted player's HDHomeRun address answered HTTP ${gone.status()}`);
+    }
     return n;
   });
   await step("Sign out", async () => {

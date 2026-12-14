@@ -1,7 +1,7 @@
 import { decryptSecret } from "./crypto";
 import { recordPlay } from "./activity";
 import { checkStreamsAfterPlay } from "./streams";
-import { authenticatePlayer, loginBlockedResponse, noStore, playerChannelWhere, providerStreamUrl } from "./player";
+import { authenticatePlayer, loginBlockedResponse, noStore, playerChannelWhere, providerStreamUrl, type PlayerContext } from "./player";
 import { channelForTvId } from "./tv-ids";
 import { vodPlayLabel } from "./vod";
 
@@ -20,7 +20,17 @@ export async function redirectToProvider(
   // Next.js has already URL-decoded the dynamic segments.
   const ctx = await authenticatePlayer(req, username, password);
   if (!ctx) return loginBlockedResponse(req) ?? new Response("Invalid login", noStore({ status: 401 }));
+  return redirectForLogin(req, ctx, kind, file, middle);
+}
 
+/** The redirect itself, once the login is known (also used by the HDHomeRun address). */
+export async function redirectForLogin(
+  req: Request,
+  ctx: PlayerContext,
+  kind: "live" | "timeshift",
+  file: string,
+  middle: string[] = [],
+) {
   const m = /^(\d+)(?:\.(ts|m3u8))?$/.exec(file);
   if (!m) return new Response("Not found", noStore({ status: 404 }));
   const tvId = Number(m[1]); // this TV's id for the channel; the provider gets its own stream id
