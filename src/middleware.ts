@@ -8,7 +8,7 @@ const PUBLIC_PATHS = ["/login", "/setup", "/network/keep", "/api/health", "/api/
 // Player endpoints authenticate with their own credentials (src/lib/player.ts).
 // "/tv/<token>" is a TV's setup page: its random token is the key (src/lib/setup-link.ts).
 // Note "/live/" with a slash: the /live web page itself stays behind the session check.
-const PUBLIC_PREFIXES = ["/live/", "/timeshift/", "/movie/", "/series/", "/tv/"];
+const PUBLIC_PREFIXES = ["/live/", "/timeshift/", "/movie/", "/series/", "/tv/", "/hdhr/"];
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;

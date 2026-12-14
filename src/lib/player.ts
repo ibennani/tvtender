@@ -97,12 +97,13 @@ export async function authenticatePlayer(req: Request, username: string | null, 
 
 /**
  * The HDHomeRun address's token (/hdhr/<token>/…) → the login, with the same checks as authenticatePlayer.
- * Unknown, revoked, disabled or off-line tokens count as failed logins; a revoked login is refused at once.
+ * Unknown and revoked tokens count as failed logins for the address asking; null when it isn't let in.
  */
 export async function authenticateHdhr(req: Request, token: string, isStream: boolean) {
-  const ip = clientIp(req);
+  const ipKey = `player-fail:${clientIp(req)}`;
+  if (isLimited(ipKey, FAIL_LIMIT_IP)) return null;
   const fail = () => {
-    recordFailure(ip);
+    rateLimit(ipKey, FAIL_LIMIT_IP, FAIL_WINDOW_MS);
     return null;
   };
   if (!/^[0-9a-f]{64}$/.test(token)) return fail();
@@ -113,7 +114,9 @@ export async function authenticateHdhr(req: Request, token: string, isStream: bo
       source: { include: { urls: true } },
     },
   });
-  if (!login || login.revokedAt || login.user.disabled || !login.source.enabled) return fail();
+  if (!login || login.revokedAt) return fail();
+  // Paused isn't a wrong address: counting it would block the home's other TVs while a DVR app keeps asking.
+  if (login.user.disabled || !login.source.enabled) return null;
   touchLogin(req, login, isStream);
   return { login, source: login.source };
 }
