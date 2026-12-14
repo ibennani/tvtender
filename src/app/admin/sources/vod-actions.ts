@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { refreshVodCategories } from "@/lib/vod";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -18,6 +19,8 @@ export async function setVodEnabled(formData: FormData) {
   if (source.type !== "XTREAM") redirect(`/admin/sources/${sourceId}?error=vodtype#films`);
   await db.source.update({ where: { id: sourceId }, data: { vodEnabled: on } });
   await audit(admin.userId, "source.vodEnabled", sourceId, { on });
+  // The picker shouldn't wait for the next channel sync: read the lists now. A list that fails is retried by the next sync.
+  if (on) await refreshVodCategories(sourceId).catch((err) => console.error("[vod] categories after switch on:", err));
   revalidatePath(`/admin/sources/${sourceId}`);
   revalidatePath(`/admin/sources/${sourceId}/players`);
   redirect(`/admin/sources/${sourceId}?ok=${on ? "vodOn" : "vodOff"}#films`);
