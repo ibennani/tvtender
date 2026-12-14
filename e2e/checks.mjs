@@ -824,14 +824,20 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       const before = await newestStart();
       await page.click('button:has-text("Sync channels now")');
       let row = "";
+      let status = "";
+      let seen = "";
       await until(async () => {
         await page.goto(`${B}/admin/sources/${alice}`);
         const start = await newestStart();
+        seen = `newest start ${start} (before ${before})`;
         if (!start || start === before) return false;
+        // The status cell alone: the row's text runs its cells together.
+        status = ((await newestRow().locator("td").nth(2).textContent()) ?? "").trim();
         row = ((await newestRow().textContent()) ?? "").replace(/\s+/g, " ");
-        return /\bok\b|\berror\b/i.test(row) && !/running/i.test(row);
-      }, "the sync didn't finish", 60_000);
-      expect(/\bok\b/i.test(row), `sync did not finish OK: ${row.slice(0, 200)}`);
+        seen += `; status ${status}`;
+        return status === "OK" || status === "ERROR";
+      }, "x", 60_000).catch((err) => { throw new Error(`the sync didn't finish: ${seen}`); });
+      expect(status === "OK", `sync did not finish OK (status ${status}): ${row.slice(0, 200)}`);
       expect(!/categories not updated/.test(row), `the sync with films & series off still noted: ${row.slice(0, 200)}`);
       return "sync OK, no film or series category note";
     } finally {
