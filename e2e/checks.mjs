@@ -892,6 +892,35 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     return "off and on again";
   });
 
+  await step("Player logins: 10 wrong logins from one address get 429 with Retry-After; right logins still work from it", async () => {
+    // Addresses from the documentation range, used only here, so other steps' failed logins don't count.
+    const h = { "X-Real-IP": "198.51.100.23" };
+    const wrong = `username=${living.username}&password=nope`;
+    for (let i = 0; i < 9; i++) {
+      const r = await admin.request.get(`${B}/player_api.php?${wrong}`, { headers: h });
+      const j = await r.json().catch(() => ({}));
+      expect(r.status() === 200 && Number(j.user_info?.auth ?? 0) === 0, `wrong login ${i + 1}: HTTP ${r.status()}, expected a normal refusal`);
+    }
+    // The tenth failure is the one that blocks the address, so it already gets the 429.
+    const blocked = await admin.request.get(`${B}/player_api.php?${wrong}`, { headers: h });
+    expect(blocked.status() === 429, `10th wrong login: HTTP ${blocked.status()}, expected 429`);
+    const retry = Number(blocked.headers()["retry-after"]);
+    expect(retry > 0 && retry <= 300, `Retry-After was ${blocked.headers()["retry-after"]}, expected 1-300`);
+    const good = `username=${living.username}&password=${living.password}`;
+    const api = await (await admin.request.get(`${B}/player_api.php?${good}`, { headers: h })).json();
+    expect(Number(api.user_info?.auth) === 1, "right player_api login refused from a blocked address");
+    const live = await admin.request.get(`${B}/live/${living.username}/${living.password}/100.ts`, { headers: h, maxRedirects: 0 });
+    expect(live.status() === 302, `right /live login from a blocked address: HTTP ${live.status()}`);
+    const badLive = await admin.request.get(`${B}/live/${living.username}/nope/100.ts`, { headers: h, maxRedirects: 0 });
+    expect(badLive.status() === 429, `wrong /live login from a blocked address: HTTP ${badLive.status()}`);
+    const m3u = await admin.request.get(`${B}/get.php?username=${living.username}&password=nope`, { headers: h });
+    expect(m3u.status() === 429, `get.php from a blocked address: HTTP ${m3u.status()}`);
+    const xml = await admin.request.get(`${B}/xmltv.php?username=${living.username}&password=nope`, { headers: h });
+    expect(xml.status() === 429, `xmltv.php from a blocked address: HTTP ${xml.status()}`);
+    const other = await admin.request.get(`${B}/player_api.php?${wrong}`, { headers: { "X-Real-IP": "198.51.100.24" } });
+    expect(other.status() === 200, `another address was blocked too: HTTP ${other.status()}`);
+    return `429 after 10 wrong logins (Retry-After ${retry} s); right logins still work; other addresses unaffected`;
+  });
   await step("Own channel list for a player: pick, group, order, export and load back", async () => {
     const q = `username=${living.username}&password=${living.password}`;
     await page.goto(`${B}/admin/users`);

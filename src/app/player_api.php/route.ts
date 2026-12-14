@@ -4,7 +4,7 @@ import { guideId, playerChannelName, shortEpg } from "@/lib/epg/serve";
 import { playerLogo } from "@/lib/logos";
 import { recordDownload } from "@/lib/activity";
 import { OUTPUT_SELECT, listedChannels, listedGroups, type OutputChannel } from "@/lib/channel-list";
-import { authenticatePlayer, noStore, playerChannelWhere, publicUrl, visibleChannelWhere, type PlayerContext } from "@/lib/player";
+import { authenticatePlayer, loginBlockedResponse, noStore, playerChannelWhere, publicUrl, visibleChannelWhere, type PlayerContext } from "@/lib/player";
 import { providerApiJson } from "@/lib/xtream";
 import { channelForTvId, tvIdOverrides } from "@/lib/tv-ids";
 import { streamsInUse } from "@/lib/streams";
@@ -192,7 +192,7 @@ async function handle(req: Request) {
   const params = await readParams(req);
   const password = params.get("password");
   const ctx = await authenticatePlayer(req, params.get("username"), password);
-  if (!ctx) return json({ user_info: { auth: 0 } });
+  if (!ctx) return loginBlockedResponse(req) ?? json({ user_info: { auth: 0 } });
 
   switch (params.get("action")) {
     case null:
