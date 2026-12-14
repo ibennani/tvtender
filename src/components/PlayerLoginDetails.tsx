@@ -3,7 +3,7 @@ import { pageBaseUrl } from "@/lib/page-url";
 import { playerHttpUrl } from "@/lib/player";
 import { CopyCode, CopyField } from "@/components/CopyButton";
 
-type Login = { username: string; passwordEnc: string };
+type Login = { username: string; passwordEnc: string; hdhrToken: string };
 
 /** What a user types into TiviMate / IPTV Smarters ("Xtream Codes" login), plus M3U/EPG links. */
 export async function PlayerLoginDetails({ login }: { login: Login }) {
@@ -29,6 +29,10 @@ export async function PlayerLoginDetails({ login }: { login: Login }) {
         <div style={{ display: "grid", gap: "0.6rem", marginTop: "0.6rem" }}>
           <CopyField label="M3U playlist" value={`${base}/get.php?${q}&type=m3u_plus&output=ts`} />
           <CopyField label="EPG (XMLTV)" value={`${base}/xmltv.php?${q}`} />
+          <CopyField label="HDHomeRun (Plex and other DVR apps: add as a network tuner)" value={`${base}/hdhr/${login.hdhrToken}`} />
+          <p className="muted" style={{ margin: 0, fontSize: "0.9rem" }}>
+            The HDHomeRun address carries a secret of its own. Keep it private, like the password. Use the EPG link above as its guide.
+          </p>
           {http && (
             <CopyField label="M3U playlist (plain http, if channels won't play)" value={`${http}/get.php?${q}&type=m3u_plus&output=ts`} />
           )}
