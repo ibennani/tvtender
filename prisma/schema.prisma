@@ -325,6 +325,8 @@ model PlayerLogin {
   username      String          @unique
   /// Encrypted (not hashed) so the owner/admin can view it again to set up another device.
   passwordEnc   String
+  /// Secret path part of this login's HDHomeRun address (/hdhr/<token>/…), so a DVR app needs no password.
+  hdhrToken     String          @unique @default(dbgenerated("(replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''))"))
   createdAt     DateTime        @default(now())
   lastUsedAt    DateTime?
   /// User-Agent of the app's own requests (login, channel list, guide), e.g. "TiviMate/5.1".

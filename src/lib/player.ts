@@ -74,6 +74,30 @@ export async function authenticatePlayer(req: Request, username: string | null, 
   return { login, source: login.source };
 }
 
+/**
+ * The HDHomeRun address's token (/hdhr/<token>/…) → the login, with the same checks as authenticatePlayer.
+ * Unknown, revoked, disabled or off-line tokens count as failed logins; a revoked login is refused at once.
+ */
+export async function authenticateHdhr(req: Request, token: string, isStream: boolean) {
+  const ip = clientIp(req);
+  if (isLimited(`player-fail:${ip}`, FAIL_LIMIT)) return null;
+  const fail = () => {
+    rateLimit(`player-fail:${ip}`, FAIL_LIMIT, FAIL_WINDOW_MS);
+    return null;
+  };
+  if (!/^[0-9a-f]{64}$/.test(token)) return fail();
+  const login = await db.playerLogin.findUnique({
+    where: { hdhrToken: token },
+    include: {
+      user: { select: { disabled: true } },
+      source: { include: { urls: true } },
+    },
+  });
+  if (!login || login.revokedAt || login.user.disabled || !login.source.enabled) return fail();
+  touchLogin(req, login, isStream);
+  return { login, source: login.source };
+}
+
 /** Provider stream URL for a channel. Only used as a redirect target, never fetched. */
 export function providerStreamUrl(ctx: PlayerContext, kind: "live" | "timeshift", tail: string): string | null {
   const base = bestBaseUrl(ctx.source);
