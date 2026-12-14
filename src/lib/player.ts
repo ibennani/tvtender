@@ -8,14 +8,21 @@ import { clientIpFrom } from "./client-ip";
 import type { Prisma } from "@prisma/client";
 import { decryptSecret } from "./crypto";
 import { db } from "./db";
-import { isLimited, rateLimit } from "./ratelimit";
+import { blockedSeconds, recordFailure } from "./fail-limit";
 import { bestBaseUrl } from "./xtream";
-
-const FAIL_LIMIT = 20; // failed logins per IP per 15 minutes
-const FAIL_WINDOW_MS = 15 * 60_000;
 
 export function clientIp(req: Request): string {
   return clientIpFrom(req.headers);
+}
+
+/**
+ * 429 while this address is blocked for too many failed logins (see fail-limit.ts), else null. Callers
+ * answer a failed login with this when it's not null, and in their usual way otherwise.
+ */
+export function loginBlockedResponse(req: Request): Response | null {
+  const secs = blockedSeconds(clientIp(req));
+  if (!secs) return null;
+  return new Response("Too many failed logins. Try again later.", noStore({ status: 429, headers: { "Retry-After": String(secs) } }));
 }
 
 /**
@@ -50,12 +57,12 @@ function safeEqual(a: string, b: string) {
 
 export type PlayerContext = NonNullable<Awaited<ReturnType<typeof authenticatePlayer>>>;
 
-/** Validates player credentials. Returns null for any failure (bad login, revoked, disabled, rate-limited). */
+/** Validates player credentials. Returns null for any failure (bad login, revoked, disabled). */
 export async function authenticatePlayer(req: Request, username: string | null, password: string | null) {
+  // Credentials are checked even from a blocked address, so a correct login always works.
   const ip = clientIp(req);
-  if (isLimited(`player-fail:${ip}`, FAIL_LIMIT)) return null;
   const fail = () => {
-    rateLimit(`player-fail:${ip}`, FAIL_LIMIT, FAIL_WINDOW_MS);
+    recordFailure(ip);
     return null;
   };
   if (!username || !password) return fail();

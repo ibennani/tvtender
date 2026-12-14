@@ -1,7 +1,7 @@
 import { decryptSecret } from "./crypto";
 import { recordPlay } from "./activity";
 import { checkStreamsAfterPlay } from "./streams";
-import { authenticatePlayer, noStore, playerChannelWhere, providerStreamUrl } from "./player";
+import { authenticatePlayer, loginBlockedResponse, noStore, playerChannelWhere, providerStreamUrl } from "./player";
 import { channelForTvId } from "./tv-ids";
 
 /**
@@ -18,7 +18,7 @@ export async function redirectToProvider(
 ) {
   // Next.js has already URL-decoded the dynamic segments.
   const ctx = await authenticatePlayer(req, username, password);
-  if (!ctx) return new Response("Invalid login", noStore({ status: 401 }));
+  if (!ctx) return loginBlockedResponse(req) ?? new Response("Invalid login", noStore({ status: 401 }));
 
   const m = /^(\d+)(?:\.(ts|m3u8))?$/.exec(file);
   if (!m) return new Response("Not found", noStore({ status: 404 }));
