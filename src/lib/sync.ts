@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { invalidateLists } from "./list-cache";
 import { applyPendingFixes } from "./carry-fixes";
 import { relinkLists } from "./channel-list";
 import { afterSyncTvIds } from "./tv-ids";
@@ -527,6 +528,7 @@ export async function syncChannels(sourceId: string): Promise<void> {
     await db.source.update({ where: { id: sourceId }, data: { lastError: message, lastCheckedAt: new Date() } }).catch(() => {});
     console.error(`[sync] source ${sourceId} failed: ${message}`);
   } finally {
+    invalidateLists(sourceId, { data: true }); // whatever got written, saved player lists are rebuilt
     running.delete(sourceId);
     if (again.delete(sourceId)) startChannelSync(sourceId);
   }

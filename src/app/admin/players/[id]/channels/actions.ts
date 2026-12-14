@@ -1,5 +1,6 @@
 "use server";
 
+import { invalidateLists } from "@/lib/list-cache";
 import { revalidatePath } from "next/cache";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
@@ -134,6 +135,7 @@ export async function saveChannelList(loginId: string, custom: boolean, items: L
     }),
     db.playerLogin.update({ where: { id: loginId }, data: { customList: custom } }),
   ]);
+  invalidateLists(login.sourceId, { loginId });
   await audit(admin.userId, "player_login.channels", loginId, { custom, channels: entries.length });
   // Listed channels hidden on the playlist need their guide stored too.
   if (custom) await requestGuideRefresh(login.sourceId);

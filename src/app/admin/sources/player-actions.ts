@@ -1,5 +1,6 @@
 "use server";
 
+import { invalidateLists } from "@/lib/list-cache";
 import { revalidatePath } from "next/cache";
 import { carriedParam, carryFixes } from "@/lib/carry-fixes";
 import { keepTvIds, snapshotTvIds, tvIdsParam } from "@/lib/tv-ids";
@@ -62,6 +63,7 @@ export async function revokePlayerLogin(formData: FormData) {
   const admin = await requireAdmin();
   const id = str(formData, "id");
   const login = await db.playerLogin.update({ where: { id }, data: { revokedAt: new Date() } });
+  invalidateLists(login.sourceId, { loginId: login.id });
   await audit(admin.userId, "player_login.revoke", id);
   revalidatePath(`/admin/sources/${login.sourceId}`);
   revalidatePath("/admin/users");
@@ -71,6 +73,7 @@ export async function deletePlayerLogin(formData: FormData) {
   const admin = await requireAdmin();
   const id = str(formData, "id");
   const login = await db.playerLogin.delete({ where: { id } });
+  invalidateLists(login.sourceId, { loginId: login.id });
   await audit(admin.userId, "player_login.delete", id);
   revalidatePath(`/admin/sources/${login.sourceId}`);
 }
@@ -113,6 +116,8 @@ export async function movePlayerLogin(formData: FormData) {
       await db.playerLogin.update({ where: { id }, data: { sourceId: target.id } });
     }
     await audit(admin.userId, "player_login.move", id, { name: login.name, from: login.sourceId, to: target.id });
+    invalidateLists(login.sourceId, { loginId: id });
+    invalidateLists(target.id);
     // The admin's fixes on the old playlist come along (fills blanks only; never fails the move).
     fixes = carriedParam(await carryFixes(login.sourceId, target.id).catch((err) => (console.error("[fixes]", err), null)));
     // Its own channel list, if any, is matched to the new playlist's channels by name.
@@ -142,6 +147,7 @@ async function skipCategories(sourceId: string, ids: string[]) {
     db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: true, skipped: true } }),
     db.channel.deleteMany({ where: { sourceId, categoryId: { in: ids } } }),
   ]);
+  invalidateLists(sourceId);
   // A sync already under way read the old choices and may write these channels back: run it again.
   if (isSyncRunning(sourceId)) startChannelSync(sourceId, true);
   return res.count;
@@ -152,6 +158,7 @@ async function showCategories(sourceId: string, ids: string[]) {
   if (!ids.length) return 0;
   const imported = await db.category.count({ where: { sourceId, id: { in: ids }, skipped: true } });
   const res = await db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: false, skipped: false } });
+  invalidateLists(sourceId);
   if (imported) startChannelSync(sourceId, true);
   return res.count;
 }
@@ -193,6 +200,7 @@ export async function bulkCategories(formData: FormData) {
       : mode === "show"
         ? await showCategories(sourceId, ids)
         : (await db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: true } })).count;
+  invalidateLists(sourceId);
   await audit(admin.userId, "categories.bulk", sourceId, { q, group, hidden, mode, scope, count });
   await requestGuideRefresh(sourceId);
   const back = new URLSearchParams({
@@ -221,6 +229,7 @@ export async function applyCategoryGroups(formData: FormData) {
   }
   await showCategories(sourceId, toShow);
   await db.category.updateMany({ where: { id: { in: toHide } }, data: { hidden: true } });
+  invalidateLists(sourceId);
   await audit(admin.userId, "categories.groups", sourceId, { show: [...show], shown: toShow.length, hidden: toHide.length });
   await requestGuideRefresh(sourceId);
   redirect(`/admin/sources/${sourceId}/categories?ok=${toShow.length + toHide.length}`);
@@ -232,6 +241,7 @@ export async function toggleCategory(formData: FormData) {
   const cat = await db.category.findUniqueOrThrow({ where: { id } });
   if (cat.hidden) await showCategories(cat.sourceId, [id]);
   else await db.category.update({ where: { id }, data: { hidden: true } });
+  invalidateLists(cat.sourceId);
   await requestGuideRefresh(cat.sourceId);
   revalidatePath(`/admin/sources/${cat.sourceId}/categories`);
 }
