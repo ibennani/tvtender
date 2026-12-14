@@ -3,6 +3,7 @@
 //
 // Feeds: each source's own list (the provider's xmltv.php plus any URLs added on its page) and
 // shared feeds (sourceId null) used by every source. Earlier feeds win when several match.
+import { invalidateAllLists } from "../list-cache";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -342,6 +343,8 @@ export async function refreshGuides(): Promise<void> {
     console.error("[guide] refresh failed:", err);
   } finally {
     clearInterval(sampler);
+    // Guide matches, programmes (old ones are dropped every run) and logos: the channel lists and the XMLTV guide.
+    invalidateAllLists({ data: true, only: ["xmltv", "live-streams"] });
     await rm(dir, { recursive: true, force: true }).catch(() => {});
     G.running = false;
     G.progress = "";

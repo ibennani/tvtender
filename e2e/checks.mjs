@@ -1017,6 +1017,34 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(none.status() === 404, `unknown file: HTTP ${none.status()}`);
     return `${lineup.length} channels, ${disc.TunerCount} tuner(s), stream redirects to the provider`;
   });
+  await step("Saved player lists: ETag, 304, and the same answer every time (saved or built)", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const url = `${B}/player_api.php?${q}&action=get_live_streams`;
+    // The first request after a change is built as it streams (no ETag yet); the next one comes from the saved copy.
+    const first = await fetch(url, { headers: { "accept-encoding": "gzip" } });
+    expect(first.status === 200, `get_live_streams ${first.status}`);
+    expect(first.headers.get("content-type") === "application/json; charset=utf-8", `content-type ${first.headers.get("content-type")}`);
+    expect(!/no-store/.test(first.headers.get("cache-control") ?? ""), "saved answer sent as no-store");
+    const firstText = await first.text();
+    const saved = await fetch(url, { headers: { "accept-encoding": "identity" } });
+    const etag = saved.headers.get("etag");
+    expect(etag, "no ETag on the saved answer");
+    const savedText = await saved.text();
+    expect(firstText === savedText, "the built and the saved answer differ");
+    expect(JSON.parse(savedText).length === 7, "expected 7 channels from the saved answer");
+    const again = await fetch(url, { headers: { "if-none-match": etag } });
+    expect(again.status === 304, `If-None-Match gave ${again.status}`);
+    await again.arrayBuffer();
+    const t0 = Date.now();
+    const cached = await fetch(url);
+    await cached.arrayBuffer();
+    const ms = Date.now() - t0;
+    expect(ms < 1000, `saved answer took ${ms} ms`);
+    const xFirst = await (await fetch(`${B}/xmltv.php?${q}`, { headers: { "accept-encoding": "gzip" } })).text();
+    const xSaved = await (await fetch(`${B}/xmltv.php?${q}`, { headers: { "accept-encoding": "identity" } })).text();
+    expect(xFirst === xSaved && xSaved.startsWith("<?xml"), "xmltv built and saved answers differ");
+    return `${savedText.length} bytes, same built and saved, 304 on etag, ${ms} ms from saved copy`;
+  });
   await step("Own channel list for a player: pick, group, order, export and load back", async () => {
     const q = `username=${living.username}&password=${living.password}`;
     await page.goto(`${B}/admin/users`);

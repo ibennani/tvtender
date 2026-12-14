@@ -1,6 +1,7 @@
 // Player (PlayerLogin) operations shared by the admin pages and the MCP tools. Callers check who is
 // allowed (requireAdmin on the web, the token's owner for MCP) and pass that person's id in as `actorId`.
 // Nothing here redirects or reads cookies, so both entry points run the same validation and audit.
+import { invalidateLists } from "../list-cache";
 import { audit } from "../audit";
 import { DEFAULT_GROUP, MAX_CUSTOM_CHANNELS, channelMatcher } from "../channel-list";
 import { db } from "../db";
@@ -81,6 +82,7 @@ export async function createPlayer(
 
 export async function revokePlayer(actorId: string, loginId: string, via?: Via) {
   const login = await db.playerLogin.update({ where: { id: loginId }, data: { revokedAt: new Date() } });
+  invalidateLists(login.sourceId, { loginId });
   await audit(actorId, "player_login.revoke", loginId, meta(via));
   return login;
 }
@@ -91,16 +93,19 @@ export async function revokePlayer(actorId: string, loginId: string, via?: Via) 
  */
 export async function deletePlayer(actorId: string, loginId: string, via?: Via) {
   const res = await db.$transaction(async (tx) => {
-    const login = await tx.playerLogin.findUnique({ where: { id: loginId }, select: { name: true, revokedAt: true } });
+    const login = await tx.playerLogin.findUnique({ where: { id: loginId }, select: { name: true, revokedAt: true, sourceId: true } });
     if (!login) return { error: "not_found" } as const;
     if (!login.revokedAt) return { error: "not_revoked" } as const;
     await tx.playerEvent.deleteMany({ where: { loginId } });
     await tx.playerChannel.deleteMany({ where: { loginId } });
     await tx.tvChannelId.deleteMany({ where: { loginId } });
     await tx.playerLogin.delete({ where: { id: loginId } });
-    return { ok: true as const, name: login.name };
+    return { ok: true as const, name: login.name, sourceId: login.sourceId };
   });
-  if ("ok" in res) await audit(actorId, "player_login.delete", loginId, { name: res.name, ...meta(via) });
+  if ("ok" in res) {
+    invalidateLists(res.sourceId as string, { loginId });
+    await audit(actorId, "player_login.delete", loginId, { name: res.name, ...meta(via) });
+  }
   return res;
 }
 
@@ -146,6 +151,7 @@ export async function savePlayerList(actorId: string, loginId: string, custom: b
     }),
     db.playerLogin.update({ where: { id: loginId }, data: { customList: custom } }),
   ]);
+  invalidateLists(login.sourceId, { loginId });
   await audit(actorId, "player_login.channels", loginId, { custom, channels: entries.length, ...meta(via) });
   // Listed channels hidden on the playlist need their guide stored too.
   if (custom) await requestGuideRefresh(login.sourceId);

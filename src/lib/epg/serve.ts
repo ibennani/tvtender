@@ -71,10 +71,12 @@ export async function hasStoredGuide(sourceId: string) {
 
 const ID_CHUNK = 200;
 
-/** Streams XMLTV for a source's visible (or one player's listed), matched channels. */
-export async function xmltvResponse(
+/**
+ * XMLTV for a source's visible (or one player's listed), matched channels: the database reads happen here, the
+ * text is streamed by `body` (`tick` counts <channel> and <programme> elements, for the saved-copy check).
+ */
+export async function xmltvBuilt(
   sourceId: string,
-  init: ResponseInit,
   preferFreeLogos = false,
   scope: Prisma.ChannelWhereInput = visibleChannelWhere(sourceId),
 ) {
@@ -134,9 +136,10 @@ export async function xmltvResponse(
 
   const enc = new TextEncoder();
   let step = -1;
-  const body = new ReadableStream<Uint8Array>({
+  const streamBody = (tick: (n: number) => void) => new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (step === -1) {
+        tick(byId.size + events.length);
         let head = '<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="tv-tender">\n';
         for (const [id, v] of byId) {
           head += `<channel id="${esc(id)}"><display-name>${esc(v.name)}</display-name>`;
@@ -159,6 +162,7 @@ export async function xmltvResponse(
         for (const c of events.slice(eventStep, eventStep + ID_CHUNK)) {
           const built = builtGuide(c, now, fix);
           const id = esc(built.id);
+          tick(built.rows.length);
           for (const p of built.rows) {
             out += `<programme start="${xmltvTime(p.start)}" stop="${xmltvTime(p.stop)}" channel="${id}">`;
             out += `<title>${esc(p.title)}</title>`;
@@ -182,6 +186,7 @@ export async function xmltvResponse(
         select: { epgChannelId: true, start: true, stop: true, title: true, description: true },
       });
       let out = "";
+      tick(rows.length);
       for (const p of rows) {
         out += `<programme start="${xmltvTime(p.start)}" stop="${xmltvTime(p.stop)}" channel="${esc(p.epgChannelId)}">`;
         out += `<title>${esc(p.title)}</title>`;
@@ -191,10 +196,7 @@ export async function xmltvResponse(
       if (out) controller.enqueue(enc.encode(out));
     },
   });
-  // application/xml is compressed by Next's built-in gzip; the stored guide is a few MB uncompressed.
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/xml; charset=utf-8");
-  return new Response(body, { ...init, headers });
+  return { contentType: "application/xml; charset=utf-8", body: streamBody };
 }
 
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");

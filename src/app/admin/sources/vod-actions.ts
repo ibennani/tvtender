@@ -1,5 +1,6 @@
 "use server";
 
+import { invalidateLists } from "@/lib/list-cache";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
@@ -41,6 +42,7 @@ export async function toggleVodCategory(formData: FormData) {
   const id = str(formData, "id");
   const cat = await db.vodCategory.findUniqueOrThrow({ where: { id } });
   await db.vodCategory.update({ where: { id }, data: { hidden: !cat.hidden } });
+  invalidateLists(cat.sourceId);
   revalidatePath(`/admin/sources/${cat.sourceId}/vod`);
 }
 

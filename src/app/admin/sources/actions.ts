@@ -1,5 +1,6 @@
 "use server";
 
+import { invalidateLists } from "@/lib/list-cache";
 import { revalidatePath } from "next/cache";
 import { carriedParam, carryFixes } from "@/lib/carry-fixes";
 import { keepTvIds, snapshotTvIds } from "@/lib/tv-ids";
@@ -157,6 +158,7 @@ export async function updateSource(formData: FormData) {
         ...(url ? { playlistUrlEnc: encryptSecret(url.toString()) } : {}),
       },
     });
+    invalidateLists(id);
     await audit(admin.userId, "source.update", id, { type: "M3U", urlChanged: !!url });
     redirect(`/admin/sources/${id}/settings?ok=saved`);
   }
@@ -187,6 +189,7 @@ export async function updateSource(formData: FormData) {
         : db.sourceUrl.create({ data: { sourceId: id, url, priority } }),
     ),
   ]);
+  invalidateLists(id);
   await audit(admin.userId, "source.update", id, { urls: parsed.urls.length, passwordChanged: !!password, enabled });
   redirect(`/admin/sources/${id}/settings?ok=saved`);
 }
@@ -246,6 +249,8 @@ export async function deleteSource(formData: FormData) {
     if (moved) fixes = carriedParam(await carryFixes(id, next.id).catch((err) => (console.error("[fixes]", err), null)));
   }
   await db.source.delete({ where: { id } });
+  invalidateLists(id);
+  if (moved && next) invalidateLists(next.id);
   if (moved && next) await relinkLists(next.id).catch((err) => console.error("[lists]", err));
   if (moved && next) for (const [loginId, snap] of snaps) await keepTvIds(loginId, next.id, snap).catch((err) => console.error("[tv ids]", err));
   await audit(admin.userId, "source.delete", id, moved ? { movedLogins: moved, to: next?.id } : undefined);

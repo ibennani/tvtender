@@ -1,5 +1,6 @@
 // Category (live group) visibility shared by the admin pages and the MCP tools. See player-actions for
 // the web side; "Don't import" removes the channels now, "show" starts a sync to bring them back.
+import { invalidateLists } from "../list-cache";
 import { audit } from "../audit";
 import { categoryGroup } from "../categories";
 import { db } from "../db";
@@ -19,6 +20,7 @@ export async function skipCategories(sourceId: string, ids: string[]) {
     db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: true, skipped: true } }),
     db.channel.deleteMany({ where: { sourceId, categoryId: { in: ids } } }),
   ]);
+  invalidateLists(sourceId);
   // A sync already under way read the old choices and may write these channels back: run it again.
   if (isSyncRunning(sourceId)) startChannelSync(sourceId, true);
   return res.count;
@@ -29,6 +31,7 @@ export async function showCategories(sourceId: string, ids: string[]) {
   if (!ids.length) return 0;
   const imported = await db.category.count({ where: { sourceId, id: { in: ids }, skipped: true } });
   const res = await db.category.updateMany({ where: { sourceId, id: { in: ids } }, data: { hidden: false, skipped: false } });
+  invalidateLists(sourceId);
   if (imported) startChannelSync(sourceId, true);
   return res.count;
 }
@@ -113,6 +116,7 @@ export async function applyBulkCategories(
       : mode === "show"
         ? await showCategories(input.sourceId, ids)
         : (await db.category.updateMany({ where: { sourceId: input.sourceId, id: { in: ids } }, data: { hidden: true } })).count;
+  invalidateLists(input.sourceId);
   await audit(actorId, "categories.bulk", input.sourceId, { q, group, hidden, mode, scope, count, ...meta(via) });
   await requestGuideRefresh(input.sourceId);
   return { count, hidden };

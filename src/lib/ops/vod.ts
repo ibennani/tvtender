@@ -1,5 +1,6 @@
 // Films & series switches and category visibility shared by the admin pages (vod-actions) and the MCP tools.
 // Callers check who is allowed and pass that person's id in as `actorId`.
+import { invalidateLists } from "../list-cache";
 import type { VodKind } from "@prisma/client";
 import { audit } from "../audit";
 import { db } from "../db";
@@ -13,13 +14,15 @@ export async function setSourceVod(actorId: string, sourceId: string, on: boolea
   if (!source) return { error: "not_found" } as const;
   if (source.type !== "XTREAM") return { error: "not_xtream" } as const;
   await db.source.update({ where: { id: sourceId }, data: { vodEnabled: on } });
+  invalidateLists(sourceId);
   await audit(actorId, "source.vodEnabled", sourceId, { on, ...meta(via) });
   return { ok: true as const };
 }
 
 /** A player's own Films & series switch. Players also need the playlist's switch on. */
 export async function setPlayerVod(actorId: string, loginId: string, on: boolean, via?: Via) {
-  await db.playerLogin.update({ where: { id: loginId }, data: { vodEnabled: on } });
+  const login = await db.playerLogin.update({ where: { id: loginId }, data: { vodEnabled: on } });
+  invalidateLists(login.sourceId, { loginId });
   await audit(actorId, "player_login.vodEnabled", loginId, { on, ...meta(via) });
   return { ok: true as const };
 }
@@ -45,6 +48,7 @@ export async function setVodCategoriesHidden(
     },
     data: { hidden: input.hidden },
   });
+  invalidateLists(input.sourceId);
   await audit(actorId, "vod.categories", input.sourceId, {
     kind: input.kind,
     hidden: input.hidden,

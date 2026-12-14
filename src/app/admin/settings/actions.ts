@@ -8,6 +8,7 @@ import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { requestGuideRefresh } from "@/lib/epg/refresh";
 import { clampDays, guideSettings, loadGuideSettings, parseIgnoreWords } from "@/lib/guide-settings";
+import { invalidateAllLists } from "@/lib/list-cache";
 import { checkForUpdates } from "@/lib/updates";
 
 export async function saveGuideSettings(formData: FormData) {
@@ -29,6 +30,7 @@ export async function saveGuideSettings(formData: FormData) {
     JSON.stringify(before.ignoreWords) !== JSON.stringify(next.ignoreWords);
   await loadGuideSettings();
   if (changed) {
+    invalidateAllLists(); // guide days, logos and ignore words change every list
     await audit(admin.userId, "settings.guide", undefined, next);
     const sources = await db.source.findMany({ where: { enabled: true }, select: { id: true } });
     for (const s of sources) await requestGuideRefresh(s.id);

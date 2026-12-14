@@ -1,6 +1,7 @@
 "use server";
 
 // Guide feeds (shared, or one source's own) and per-channel guide matches.
+import { invalidateFeed, invalidateLists } from "@/lib/list-cache";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
@@ -50,6 +51,7 @@ export async function addFeed(formData: FormData) {
   const exists = await db.epgSource.findFirst({ where: { sourceId, url } });
   if (!exists) {
     await db.epgSource.create({ data: { sourceId, name, url, priority: await nextPriority(sourceId) } });
+    invalidateFeed(sourceId);
     await audit(admin.userId, "epg.add", sourceId ?? "shared", { name });
   }
   clearPreview(sourceId);
@@ -75,6 +77,7 @@ export async function toggleFeed(formData: FormData) {
   await requireAdmin();
   const epg = await db.epgSource.findUniqueOrThrow({ where: { id: str(formData, "id") } });
   await db.epgSource.update({ where: { id: epg.id }, data: { enabled: !epg.enabled } });
+  invalidateFeed(epg.sourceId);
   revalidateFeed(epg.sourceId);
 }
 
@@ -88,6 +91,7 @@ export async function editFeed(formData: FormData) {
   const raw = Math.round(Number(str(formData, "shiftMinutes")) / 15) * 15;
   const shiftMinutes = Number.isFinite(raw) ? Math.max(-MAX_SHIFT_MINUTES, Math.min(MAX_SHIFT_MINUTES, raw)) : 0;
   await db.epgSource.update({ where: { id: epg.id }, data: { name: epg.url ? name : epg.name, shiftMinutes } });
+  invalidateFeed(epg.sourceId);
   if (shiftMinutes !== epg.shiftMinutes) {
     // Every playlist using the feed: the next scheduler tick reloads its programmes with the new times.
     await db.source.updateMany({
@@ -107,6 +111,7 @@ export async function moveFeedUp(formData: FormData) {
   const i = all.findIndex((e) => e.id === epg.id);
   if (i > 0) [all[i - 1], all[i]] = [all[i], all[i - 1]];
   await db.$transaction(all.map((e, n) => db.epgSource.update({ where: { id: e.id }, data: { priority: n } })));
+  invalidateFeed(epg.sourceId);
   await audit(admin.userId, "epg.move", epg.sourceId ?? "shared", { id: epg.id });
   revalidateFeed(epg.sourceId);
 }
@@ -116,6 +121,7 @@ export async function deleteFeed(formData: FormData) {
   const epg = await db.epgSource.findUniqueOrThrow({ where: { id: str(formData, "id") } });
   if (!epg.url) redirect(`${feedPage(epg.sourceId)}?error=epgbuiltin#guide`); // provider's own: disable instead
   await db.epgSource.delete({ where: { id: epg.id } });
+  invalidateFeed(epg.sourceId);
   await audit(admin.userId, "epg.delete", epg.sourceId ?? "shared", { name: epg.name });
   revalidateFeed(epg.sourceId);
 }
@@ -163,6 +169,7 @@ export async function setChannelGuide(formData: FormData) {
       epgMatchHow: "manual",
     },
   });
+  invalidateLists(channel.sourceId);
   await requestGuideRefresh(channel.sourceId); // programmes for the new id are loaded on the next refresh
   await audit(admin.userId, "channel.guide", channel.id, { value: idPart, found: !!match });
   revalidatePath(`/admin/sources/${channel.sourceId}/guide`);
@@ -175,6 +182,7 @@ export async function clearChannelGuide(formData: FormData) {
     data: { epgOverride: null, epgMatch: null, epgMatchFeedId: null, epgMatchHow: null },
     select: { sourceId: true },
   });
+  invalidateLists(channel.sourceId);
   await requestGuideRefresh(channel.sourceId); // re-runs automatic matching
   revalidatePath(`/admin/sources/${channel.sourceId}/guide`);
 }
@@ -209,6 +217,7 @@ export async function applyGuideMatches(formData: FormData) {
     ),
   );
   if (updates.length) {
+    invalidateLists(sourceId);
     await requestGuideRefresh(sourceId); // programmes for the new ids are loaded on the next refresh
     await audit(admin.userId, "channel.guide.bulk", sourceId, { count: updates.length });
   }

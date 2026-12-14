@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { invalidateLists, LIVE_LISTS } from "./list-cache";
 import { applyPendingFixes } from "./carry-fixes";
 import { relinkLists } from "./channel-list";
 import { afterSyncTvIds } from "./tv-ids";
@@ -546,6 +547,7 @@ export async function syncChannels(sourceId: string): Promise<void> {
     await db.source.update({ where: { id: sourceId }, data: { lastError: message, lastCheckedAt: new Date() } }).catch(() => {});
     console.error(`[sync] source ${sourceId} failed: ${message}`);
   } finally {
+    invalidateLists(sourceId, { data: true, only: LIVE_LISTS }); // channels and guide changed: rebuilt before the next answer
     running.delete(sourceId);
     if (again.delete(sourceId)) startChannelSync(sourceId);
   }
