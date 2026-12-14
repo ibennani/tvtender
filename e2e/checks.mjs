@@ -65,9 +65,10 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   const page = await admin.newPage();
   watch(page, "admin");
   const text = async () => (await page.locator("main").innerText()).replace(/\s+/g, " ");
-  const notice = async () => (await page.locator('[role="status"]').first().innerText().catch(() => "")).trim();
+  const notice = async () => (await page.locator('[role="status"]').filter({ hasText: /\S/ }).first().innerText().catch(() => "")).trim();
+  // Empty live regions (e.g. the categories page's save line before a save) are not notices.
   // For until() polls only: the status line may not exist yet, and notice() would wait 30 s for it.
-  const noticeNow = async () => (await innerTextOf(page.locator('[role="status"]').first())).trim();
+  const noticeNow = async () => (await innerTextOf(page.locator('[role="status"]').filter({ hasText: /\S/ }).first())).trim();
   const overflow = async (p, n) => {
     if (!phone) return;
     const wide = await p.evaluate(() => {
@@ -247,6 +248,32 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await shot("03-categories");
     return "hidden";
   });
+  await step("New categories: set live and films & series with the keyboard, save, see the announced result, reload, put back", async () => {
+    await page.goto(`${B}/admin/sources/${alice}/categories`);
+    const form = page.locator("form.new-categories");
+    const status = form.getByRole("status");
+    expect((await status.getAttribute("aria-live")) === "polite", "status line is not a polite live region");
+    const liveGroup = form.getByRole("group", { name: "Live TV" });
+    const filmsGroup = form.getByRole("group", { name: "Films & series" });
+    // Keyboard only: focus the radio, press Space to choose it.
+    await liveGroup.getByRole("radio", { name: /^Hide/ }).focus();
+    await page.keyboard.press("Space");
+    await filmsGroup.getByRole("radio", { name: /^Show/ }).focus();
+    await page.keyboard.press("Space");
+    await form.getByRole("button", { name: "Save new-category settings" }).click();
+    await until(async () => (await status.textContent()).includes("Saved."), "no saved message in the status line");
+    const said = await status.textContent();
+    expect(said.includes("New live categories start hidden") && said.includes("films & series categories start visible"), `status said: ${said}`);
+    await page.reload();
+    expect(await liveGroup.getByRole("radio", { name: /^Hide/ }).isChecked(), "live Hide not kept after reload");
+    expect(await filmsGroup.getByRole("radio", { name: /^Show/ }).isChecked(), "films Show not kept after reload");
+    // Back to how it was: live Show, films & series Hide (the defaults).
+    await liveGroup.getByRole("radio", { name: /^Show/ }).check();
+    await filmsGroup.getByRole("radio", { name: /^Hide/ }).check();
+    await form.getByRole("button", { name: "Save new-category settings" }).click();
+    await until(async () => (await status.textContent()).includes("New live categories start visible"), "restore not saved");
+    return "keyboard choices saved, status announced, kept after reload, restored";
+  });
   await step("Don't import: hidden categories' channels are removed and skipped at sync; showing one imports it again", async () => {
     const carol = await addPlaylist({ type: "XTREAM", name: "Carol provider", urls: PROV, username: "carol", password: "pw3" });
     await waitForChannels(carol, 10);
@@ -287,11 +314,20 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.goto(`${cats}?q=UK`);
     expect(/Visible/.test(await page.locator("tr", { hasText: "UK| ENTERTAINMENT" }).innerText()), "not visible again");
 
-    // New categories: three choices, saved on change.
+    // New categories: the form on this page. Live "Don't import" is saved, kept after a reload, then put back.
     await page.goto(cats);
-    await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), page.getByLabel("New categories").selectOption("skip")]);
-    await until(async () => (await page.reload(), (await inputValueOf(page.getByLabel("New categories"))) === "skip"), "setting not saved");
+    const newForm = page.locator("form.new-categories");
+    const newStatus = newForm.getByRole("status");
+    const liveGroup = newForm.getByRole("group", { name: "Live TV" });
+    await liveGroup.getByRole("radio", { name: /^Don't import/ }).check();
+    await newForm.getByRole("button", { name: "Save new-category settings" }).click();
+    await until(async () => (await newStatus.textContent()).includes("New live categories aren't imported"), "setting not saved");
+    await page.reload();
+    expect(await liveGroup.getByRole("radio", { name: /^Don't import/ }).isChecked(), "Don't import not kept after reload");
     await shot("03d-categories-new");
+    await liveGroup.getByRole("radio", { name: /^Show/ }).check();
+    await newForm.getByRole("button", { name: "Save new-category settings" }).click();
+    await until(async () => (await newStatus.textContent()).includes("New live categories start visible"), "show not saved");
 
     // Clean up so later steps see the same playlists as before.
     await page.goto(`${B}/admin/sources/${carol}/settings`);

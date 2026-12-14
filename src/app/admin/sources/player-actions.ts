@@ -8,7 +8,7 @@ import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { applyBulkCategories, showCategories, skipCategories } from "@/lib/ops/categories";
+import { applyBulkCategories, setNewCategorySettings, showCategories, skipCategories, type NewLiveMode, type NewVodMode } from "@/lib/ops/categories";
 import { categoryGroup } from "@/lib/categories";
 import { createPlayer, revokePlayer } from "@/lib/ops/players";
 import { requestGuideRefresh } from "@/lib/epg/refresh";
@@ -190,14 +190,20 @@ export async function skipCategory(formData: FormData) {
   revalidatePath(`/admin/sources/${cat.sourceId}/categories`);
 }
 
-/** New categories start visible, hidden, or not imported. */
-export async function setNewCategories(formData: FormData) {
-  await requireAdmin();
+export type NewCategoriesState = { message?: string; error?: string };
+
+const LIVE_WORDS: Record<NewLiveMode, string> = { visible: "start visible", hidden: "start hidden", skip: "aren't imported" };
+const FILMS_WORDS: Record<NewVodMode, string> = { visible: "start visible", hidden: "start hidden" };
+
+/** The categories page's "new categories" form: live (show, hide, don't import) and films & series (show, hide). */
+export async function saveNewCategories(_prev: NewCategoriesState, formData: FormData): Promise<NewCategoriesState> {
+  const admin = await requireAdmin();
   const sourceId = str(formData, "sourceId");
-  const value = str(formData, "value");
-  await db.source.update({
-    where: { id: sourceId },
-    data: { hideNewCategories: value === "hidden", skipNewCategories: value === "skip" },
-  });
+  const live = str(formData, "live") as NewLiveMode;
+  const films = str(formData, "films") as NewVodMode;
+  if (!(live in LIVE_WORDS) || !(films in FILMS_WORDS)) return { error: "Choose an option for both settings, then save." };
+  const res = await setNewCategorySettings(admin.userId, sourceId, { live, filmsAndSeries: films });
+  if ("error" in res) return { error: "This playlist no longer exists." };
   revalidatePath(`/admin/sources/${sourceId}/categories`);
+  return { message: `Saved. New live categories ${LIVE_WORDS[res.live]}. New films & series categories ${FILMS_WORDS[res.filmsAndSeries]}.` };
 }
