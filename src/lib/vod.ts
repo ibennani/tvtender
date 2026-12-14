@@ -123,7 +123,7 @@ async function* providerItems(source: SourceWithUrls, requests: Record<string, s
   for (const [n, params] of requests.entries()) {
     const path = join(dir, `list-${n}.json`);
     try {
-      await downloadProviderList(source, params, path);
+      await downloadProviderList(source, params, path, { recordHealth: false });
     } catch (err) {
       console.error("[vod]", params.action, safeProviderError(err, source));
       continue;
@@ -221,7 +221,7 @@ async function providerInfo(source: SourceWithUrls, kind: VodKind, id: string): 
   const params: Record<string, string> = kind === "FILM" ? { action: "get_vod_info", vod_id: id } : { action: "get_series_info", series_id: id };
   let data: Record<string, unknown> | null = null;
   try {
-    const { result } = await providerApiJson(source, params);
+    const { result } = await providerApiJson(source, params, { recordHealth: false });
     if (result && typeof result === "object" && !Array.isArray(result)) data = result as Record<string, unknown>;
   } catch {
     return null;

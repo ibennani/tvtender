@@ -206,8 +206,8 @@ export function bestBaseUrl(source: SourceWithUrls): string | null {
 }
 
 /** Passes a small player_api.php request (e.g. get_short_epg) through to the provider. */
-export async function providerApiJson(source: SourceWithUrls, params: Record<string, string>) {
-  return withFailover(source, async (base, user, pass) => getJson(apiUrl(base, user, pass, params)));
+export async function providerApiJson(source: SourceWithUrls, params: Record<string, string>, options: FailoverOptions = {}) {
+  return withFailover(source, async (base, user, pass) => getJson(apiUrl(base, user, pass, params)), options);
 }
 
 /** A category list from player_api.php: get_live_categories, get_vod_categories or get_series_categories. */
@@ -233,7 +233,7 @@ export function getLiveCategories(source: SourceWithUrls) {
  * trips an undici bug when the provider closes the connection meanwhile (the body then never ends).
  * A stalled download fails after a minute of silence rather than the full list timeout.
  */
-export async function downloadProviderList(source: SourceWithUrls, params: Record<string, string>, path: string) {
+export async function downloadProviderList(source: SourceWithUrls, params: Record<string, string>, path: string, options: FailoverOptions = {}) {
   await withFailover(source, async (base, user, pass) => {
     const res = await fetch(apiUrl(base, user, pass, params), {
       headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
@@ -255,7 +255,7 @@ export async function downloadProviderList(source: SourceWithUrls, params: Recor
       clearTimeout(idle);
     }
     if ((await stat(path)).size === 0) throw new Error("provider returned an empty list");
-  });
+  }, options);
 }
 
 /**
