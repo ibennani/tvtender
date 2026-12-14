@@ -29,7 +29,7 @@ export async function syncVodCategories(sourceId: string, source: SourceWithUrls
   for (const kind of ["FILM", "SERIES"] as const) {
     let cats;
     try {
-      ({ result: cats } = await getCategories(source, CATEGORY_ACTION[kind]));
+      ({ result: cats } = await getCategories(source, CATEGORY_ACTION[kind], { recordHealth: false }));
     } catch (err) {
       const label = kind === "FILM" ? "film" : "series";
       result.problems.push(`${label} categories not updated (${err instanceof Error ? err.message : String(err)})`);
@@ -58,6 +58,19 @@ export async function syncVodCategories(sourceId: string, source: SourceWithUrls
     result.kinds.push(kind);
   }
   return result;
+}
+
+/**
+ * Reads the categories right away when an admin switches films & series on, so the picker isn't empty until
+ * the next channel sync. Does nothing when the playlist is off or is not an Xtream playlist.
+ */
+export async function refreshVodCategories(sourceId: string): Promise<VodSyncResult> {
+  const source = await db.source.findUniqueOrThrow({
+    where: { id: sourceId },
+    select: { id: true, type: true, username: true, passwordEnc: true, vodEnabled: true, urls: true },
+  });
+  if (source.type !== "XTREAM" || !source.vodEnabled) return { kinds: [], problems: [] };
+  return syncVodCategories(sourceId, source);
 }
 
 /** Drops stored categories the provider no longer lists, for the kinds that were read successfully. */

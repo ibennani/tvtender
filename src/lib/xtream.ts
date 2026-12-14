@@ -107,7 +107,16 @@ function loginSecrets(source: SourceWithUrls, password: string) {
  * Runs `fn` against each base URL until one succeeds, recording per-URL health.
  * Credential errors are not retried on other mirrors: they share one account.
  */
-async function withFailover<T>(source: SourceWithUrls, fn: (base: string, user: string, pass: string) => Promise<T>) {
+type FailoverOptions = {
+  /** Off for VOD calls: a failing list must not mark the mirror as down for live TV. */
+  recordHealth?: boolean;
+};
+
+async function withFailover<T>(
+  source: SourceWithUrls,
+  fn: (base: string, user: string, pass: string) => Promise<T>,
+  { recordHealth = true }: FailoverOptions = {},
+) {
   if (source.urls.length === 0) throw new XtreamError("No server URLs configured");
   const password = decryptSecret(source.passwordEnc);
   const secrets = loginSecrets(source, password);
@@ -116,13 +125,13 @@ async function withFailover<T>(source: SourceWithUrls, fn: (base: string, user: 
   for (const u of orderedUrls(source)) {
     try {
       const result = await fn(u.url, source.username, password);
-      await db.sourceUrl.update({ where: { id: u.id }, data: { lastOkAt: new Date(), lastError: null } });
+      if (recordHealth) await db.sourceUrl.update({ where: { id: u.id }, data: { lastOkAt: new Date(), lastError: null } });
       return { result, baseUrl: u.url };
     } catch (err) {
       // The address is left out: the failure is stored on the mirror's row and shown there.
       const msg = redactLogin(describe(err), secrets);
       errors.push(msg);
-      await db.sourceUrl.update({ where: { id: u.id }, data: { lastError: msg.slice(0, 300) } });
+      if (recordHealth) await db.sourceUrl.update({ where: { id: u.id }, data: { lastError: msg.slice(0, 300) } });
       if (err instanceof XtreamError) throw err;
     }
   }
@@ -197,12 +206,16 @@ export async function providerApiJson(source: SourceWithUrls, params: Record<str
 }
 
 /** A category list from player_api.php: get_live_categories, get_vod_categories or get_series_categories. */
-export async function getCategories(source: SourceWithUrls, action: string) {
-  return withFailover(source, async (base, user, pass) => {
-    const data = await getJson(apiUrl(base, user, pass, { action }));
-    if (!Array.isArray(data)) throw new Error("unexpected categories response");
-    return data as XtreamCategory[];
-  });
+export async function getCategories(source: SourceWithUrls, action: string, options: FailoverOptions = {}) {
+  return withFailover(
+    source,
+    async (base, user, pass) => {
+      const data = await getJson(apiUrl(base, user, pass, { action }));
+      if (!Array.isArray(data)) throw new Error("unexpected categories response");
+      return data as XtreamCategory[];
+    },
+    options,
+  );
 }
 
 export function getLiveCategories(source: SourceWithUrls) {
