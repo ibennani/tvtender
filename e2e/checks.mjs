@@ -815,7 +815,6 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     const procKb = (key) => Number(new RegExp(`^${key}:\\s+(\\d+) kB`, "m").exec(fs.readFileSync(`/proc/${appPid()}/status`, "utf8"))[1]) / 1024;
     const clearRefs = () => fs.writeFileSync(`/proc/${appPid()}/clear_refs`, "5");
     async function peakFor(categoryId, count, action = "get_vod_streams") {
-      const before = procKb("VmRSS");
       clearRefs();
       // VmHWM right after the reset is the RSS at that moment (the base); the request's peak is at least this.
       const base = procKb("VmHWM");
@@ -832,7 +831,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       const body = Buffer.concat(chunks);
       const items = JSON.parse(body.toString("utf8"));
       expect(items.length === count, `list ${categoryId} has ${items.length} items, expected ${count}`);
-      return { rss: before, base, peak, growth: peak - before, mb: body.length / 1048576 };
+      return { base, peak, growth: peak - base, mb: body.length / 1048576 };
     }
     // Show the small list on the picker for the duration of the check; hidden again afterwards.
     const showFilms = async (name, hide, kind = "films") => {
@@ -840,7 +839,6 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Hide" : "Show"}")`).click();
       await until(async () => (await page.locator("tr", { hasText: name }).locator(`button:has-text("${hide ? "Show" : "Hide"}")`).count()) === 1, `${name} not ${hide ? "hidden" : "shown"}`);
     };
-    const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
     // Limit on the app process's own peak (VmHWM), not the container's cgroup total. The cgroup peak also counts page
     // cache from the spooled list file, up to about 417 MB here, which the app doesn't hold and the kernel reclaims
     // under pressure, so it would fail a healthy app. Real VmHWM peaks are about 160–210 MB (worst 209 MB); a list
@@ -850,30 +848,28 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     try {
       await showFilms("US| SERIES HUGE", false, "series");
       await showFilms("US| MOVIES SMALL", false);
-      // The app has run the earlier checks (guide refreshes, syncs), and the allocator keeps what they freed. So the
-      // list is measured in a fresh app process: the base then is what the app holds on its own, not what the
-      // earlier steps left behind. The RSS before and after the restart is logged to show how much that was.
-      const rssBeforeRestart = procKb("VmRSS");
-      await restartApp();
-      const rssAfterRestart = procKb("VmRSS");
-      await peakFor("98", 15000); // warm-up: the first request loads the route, which is not measured
+      // The app has run the earlier checks (guide refreshes, syncs), and the allocator keeps what they freed. So every
+      // run starts a new app process (same database and provider) right before its one measured request, and waits
+      // until /api/health answers. The base is then what a just-started server holds, and the first list request after
+      // the start is what gets measured (no warm-up, as a restarted server would see it). The 300 MB limit applies to
+      // every run, not to a median.
       const runs = { big: [], series: [] };
+      const logRun = (kind, i, r) => console.log(`[peak] ${kind} run ${i + 1} (fresh app): base ${r.base.toFixed(1)} MB, peak (VmHWM) ${r.peak.toFixed(1)} MB, growth ${r.growth.toFixed(1)} MB`);
       for (let i = 0; i < 3; i++) {
+        await restartApp();
         runs.big.push(await peakFor("99", 186000));
+        logRun("films", i, runs.big[i]);
+        await restartApp();
         runs.series.push(await peakFor("23", 50000, "get_series"));
+        logRun("series", i, runs.series[i]);
       }
-      const bigPeak = median(runs.big.map((r) => r.peak));
-      const bigGrowth = median(runs.big.map((r) => r.growth));
-      const serPeak = median(runs.series.map((r) => r.peak));
-      const serGrowth = median(runs.series.map((r) => r.growth));
-      // Every run is printed (base = VmHWM just after the reset, peak = VmHWM after the request), so one outlier shows.
       const each = (rs, key) => rs.map((r) => r[key].toFixed(1)).join(" / ");
-      const log = `[peak] app RSS before restart ${rssBeforeRestart.toFixed(1)} MB, after restart ${rssAfterRestart.toFixed(1)} MB; ` +
-        `films base ${each(runs.big, "base")} peak ${each(runs.big, "peak")}; series base ${each(runs.series, "base")} peak ${each(runs.series, "peak")}`;
-      console.log(log);
-      expect(bigPeak < PEAK_LIMIT_MB, `186,000 films: peak RSS ${bigPeak.toFixed(0)} MB (runs: ${each(runs.big, "peak")}; limit ${PEAK_LIMIT_MB} MB)`);
-      expect(serPeak < PEAK_LIMIT_MB, `50,000 series: peak RSS ${serPeak.toFixed(0)} MB (runs: ${each(runs.series, "peak")}; limit ${PEAK_LIMIT_MB} MB)`);
-      return `median of 3: 186,000 films peak ${bigPeak.toFixed(0)} MB (+${bigGrowth.toFixed(1)}, base ${each(runs.big, "base")}, runs ${each(runs.big, "peak")}; list ${runs.big[0].mb.toFixed(0)} MB JSON); 50,000 series peak ${serPeak.toFixed(0)} MB (+${serGrowth.toFixed(1)}, base ${each(runs.series, "base")}, runs ${each(runs.series, "peak")}); RSS before restart ${rssBeforeRestart.toFixed(0)} MB, after ${rssAfterRestart.toFixed(0)} MB`;
+      const worstBig = Math.max(...runs.big.map((r) => r.peak));
+      const worstSer = Math.max(...runs.series.map((r) => r.peak));
+      expect(worstBig < PEAK_LIMIT_MB, `186,000 films: peak ${worstBig.toFixed(0)} MB in a fresh app (runs: ${each(runs.big, "peak")}; limit ${PEAK_LIMIT_MB} MB)`);
+      expect(worstSer < PEAK_LIMIT_MB, `50,000 series: peak ${worstSer.toFixed(0)} MB in a fresh app (runs: ${each(runs.series, "peak")}; limit ${PEAK_LIMIT_MB} MB)`);
+      return `186,000 films, 3 fresh app runs (${runs.big[0].mb.toFixed(0)} MB JSON): base ${each(runs.big, "base")}, peak ${each(runs.big, "peak")}, growth ${each(runs.big, "growth")} MB; ` +
+        `50,000 series, 3 fresh app runs: base ${each(runs.series, "base")}, peak ${each(runs.series, "peak")}, growth ${each(runs.series, "growth")} MB; limit ${PEAK_LIMIT_MB} MB peak per run`;
     } finally {
       await showFilms("US| SERIES HUGE", true, "series").catch(() => {});
       await showFilms("US| MOVIES SMALL", true).catch(() => {});
