@@ -60,17 +60,21 @@ export function hdhrDeviceXml(base: string, token: string, ctx: PlayerContext): 
 
 /**
  * lineup.json, streamed in pages (a provider can list far more channels than fit in memory at once).
- * Only channels with a guide id are listed, since that id is the number. Plex can't take two channels on
- * one number, so the first channel with a given guide id wins.
+ * A channel's GuideNumber is its guide id, so the guide lines up. Plex can't take two channels on one
+ * number, so the first channel with a given guide id gets it. A channel with no guide id, or whose guide id
+ * an earlier channel already has, is still listed, with its channel number as GuideNumber (position + 1 on
+ * the login's own list, otherwise its place in the lineup). It just has no guide of its own.
  */
 export async function hdhrLineup(base: string, token: string, ctx: PlayerContext): Promise<Response> {
   const tvIds = await tvIdOverrides(ctx.login.id, ctx.source.id);
   const now = new Date();
   const seen = new Set<string>();
   let any = false;
-  const item = (c: OutputChannel): string => {
-    const number = guideId(c);
-    if (!number || seen.has(number)) return "";
+  const item = (c: OutputChannel, channelNumber: number): string => {
+    const guide = guideId(c);
+    const number = guide && !seen.has(guide) ? guide : String(channelNumber);
+    // Only a numeric guide id equal to this channel number could get here; none exists in practice.
+    if (seen.has(number)) return "";
     seen.add(number);
     const json = JSON.stringify({
       GuideNumber: number,
@@ -85,7 +89,8 @@ export async function hdhrLineup(base: string, token: string, ctx: PlayerContext
   const enc = new TextEncoder();
   let started = false;
   let cursor: string | undefined;
-  const custom = ctx.login.customList ? (await listedChannels(ctx.login.id, ctx.source.id)).map((l) => l.channel) : null;
+  const custom = ctx.login.customList ? await listedChannels(ctx.login.id, ctx.source.id) : null;
+  let place = 0;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (!started) {
@@ -93,7 +98,7 @@ export async function hdhrLineup(base: string, token: string, ctx: PlayerContext
         controller.enqueue(enc.encode("["));
       }
       if (custom) {
-        controller.enqueue(enc.encode(custom.map(item).join("") + "]"));
+        controller.enqueue(enc.encode(custom.map((l) => item(l.channel, l.number)).join("") + "]"));
         controller.close();
         return;
       }
@@ -104,7 +109,7 @@ export async function hdhrLineup(base: string, token: string, ctx: PlayerContext
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         select: OUTPUT_SELECT,
       });
-      const chunk = rows.map(item).join("");
+      const chunk = rows.map((c) => item(c, ++place)).join("");
       if (chunk) controller.enqueue(enc.encode(chunk));
       if (rows.length < PAGE) {
         controller.enqueue(enc.encode("]"));
