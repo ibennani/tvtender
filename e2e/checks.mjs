@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
+import { chromium, request as playwrightRequest } from "playwright";
 
 /**
  * @param {{ base: string, provider: string, shotsDir: string, channel?: string }} opts
@@ -966,6 +966,23 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(m, `no HDHomeRun address on the player's card: ${addr.slice(0, 60)}`);
     hdhrAddress = `${B}/hdhr/${m[1]}`;
     const H = hdhrAddress;
+    // Anonymous first: a DVR app has no session. The admin's cookies below would hide a redirect to sign-in.
+    const anon = await playwrightRequest.newContext();
+    try {
+      const d = await anon.get(`${H}/discover.json`, { maxRedirects: 0 });
+      expect(d.status() === 200, `anonymous discover.json: HTTP ${d.status()} ${d.headers()["location"] ?? ""}`);
+      const dx = await anon.get(`${H}/device.xml`, { maxRedirects: 0 });
+      expect(dx.status() === 200, `anonymous device.xml: HTTP ${dx.status()}`);
+      const ln = await anon.get(`${H}/lineup.json`, { maxRedirects: 0 });
+      expect(ln.status() === 200, `anonymous lineup.json: HTTP ${ln.status()}`);
+      const lnJson = await ln.json();
+      const st = await anon.get(lnJson[0].URL, { maxRedirects: 0 });
+      expect(st.status() === 302 && (st.headers()["location"] ?? "").startsWith(`${PROV}/live/`), `anonymous stream: HTTP ${st.status()}`);
+      const wrong = await anon.get(`${B}/hdhr/${"0".repeat(64)}/discover.json`, { maxRedirects: 0 });
+      expect(wrong.status() === 401, `anonymous wrong token: HTTP ${wrong.status()}`);
+    } finally {
+      await anon.dispose();
+    }
     const q = `username=${living.username}&password=${living.password}`;
     const api = await (await admin.request.get(`${B}/player_api.php?${q}`)).json();
 
