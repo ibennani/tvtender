@@ -7,17 +7,17 @@ import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { categoryGroup, summarizeGroups } from "@/lib/categories";
 import { db } from "@/lib/db";
-import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { SubmitButton } from "@/components/SubmitButton";
 import {
   applyCategoryGroups,
   bulkCategories,
-  setNewCategories,
+  saveNewCategories,
   skipCategory,
   skipHiddenCategories,
   toggleCategory,
 } from "../../player-actions";
 import { GroupPicker } from "./GroupPicker";
+import { NewCategories } from "./NewCategories";
 
 export default async function CategoriesPage({
   params,
@@ -29,7 +29,7 @@ export default async function CategoriesPage({
   await requireAdmin();
   const { id } = await params;
   const { q = "", ok, group, did, note, err } = await searchParams;
-  const source = await db.source.findUnique({ where: { id }, select: { id: true, name: true, hideNewCategories: true, skipNewCategories: true } });
+  const source = await db.source.findUnique({ where: { id }, select: { id: true, name: true, hideNewCategories: true, skipNewCategories: true, vodHideNewCategories: true } });
   if (!source) notFound();
 
   const rows = await db.category.findMany({
@@ -50,7 +50,8 @@ export default async function CategoriesPage({
   const [listEntries, favorites] = hiddenStoredChannels
     ? await Promise.all([db.playerChannel.count({ where: inHidden }), db.profileFavorite.count({ where: inHidden })])
     : [0, 0];
-  const newMode = source.skipNewCategories ? "skip" : source.hideNewCategories ? "hidden" : "visible";
+  const newLive = source.skipNewCategories ? "skip" : source.hideNewCategories ? "hidden" : "visible";
+  const newFilms = source.vodHideNewCategories ? "hidden" : "visible";
 
   const terms = q.toLowerCase().split(",").map((t) => t.trim()).filter(Boolean);
   const list = all
@@ -73,21 +74,10 @@ export default async function CategoriesPage({
           Players see <strong>{visible.length}</strong> of {all.length} categories · <strong>{visibleChannels.toLocaleString()}</strong> channels
         </span>
         <span className="spacer" />
-        <form action={setNewCategories} className="inline-form meta">
-          <input type="hidden" name="sourceId" value={id} />
-          <span>New categories</span>
-          <AutoSubmitSelect
-            name="value"
-            value={newMode}
-            label="New categories"
-            options={[
-              { value: "visible", label: "start visible" },
-              { value: "hidden", label: "start hidden" },
-              { value: "skip", label: "aren't imported" },
-            ]}
-          />
-        </form>
       </div>
+      <h2>When new categories appear</h2>
+      <NewCategories action={saveNewCategories} sourceId={id} live={newLive} films={newFilms} />
+
       {ok && (
         <MessageBar tone="success">
           {did === "skip"

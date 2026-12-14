@@ -705,3 +705,9 @@ label.radio-card .sub { grid-column: 1 / -1; font-size: 12px; color: var(--muted
 .network-countdown { font-variant-numeric: tabular-nums; color: var(--text); }
 .network-addresses { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
 .network-addresses li { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Categories page: the "new categories" choices, two groups side by side when there's room. */
+.new-categories-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.new-categories-save { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+.new-categories-status { margin: 0; font-size: 14px; color: var(--ok); }
+.new-categories-status.error { color: var(--danger); }
