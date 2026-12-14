@@ -27,6 +27,12 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await page.screenshot({ path: `${SHOTS}fail-${results.length}.png`, fullPage: true }).catch(() => {});
     }
   }
+  // Checks that read Linux's /proc (open files, resident memory) can't run elsewhere: listed as skipped, with why.
+  const onLinux = process.platform === "linux";
+  async function linuxStep(name, fn) {
+    if (onLinux) return step(name, fn);
+    results.push(["SKIP", name, `needs Linux's /proc; this run is on ${process.platform}`]);
+  }
   const expect = (cond, msg) => { if (!cond) throw new Error(msg); };
   // Server actions update the page after the URL changes: poll instead of reading once.
   // Inside until(), only use the non-waiting readers below. innerText() and friends wait up to
@@ -661,7 +667,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await until(async () => (await text()).includes("10 film categories hidden."), "bulk hide of ten notice missing");
     }
   });
-  await step("A list that breaks off mid-way fails for the TV, and no temporary file or open file is left behind", async () => {
+  await linuxStep("A list that breaks off mid-way fails for the TV, and no temporary file or open file is left behind", async () => {
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("US| MOVIES BROKEN")}`);
     await page.locator('button:has-text("Show matching")').click();
     await until(async () => (await text()).includes("1 film category shown."), "bulk show notice missing");
@@ -807,7 +813,33 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(!logs.includes("username=") && !logs.includes("password="), "login parameters in the app log");
     return "lists empty, info {}, sync message and app log without the login or server address";
   });
-  await step("Films and series stream through the hub under a 300 MB peak: 186,000 films and 50,000 series", async () => {
+  await step("Films & series off: a sync doesn't read their categories, so its log has no note about them", async () => {
+    // Failing films & series answers make a note if the sync asks for them; with the switch off it must not ask.
+    await playlistVod(false);
+    await fetch(`${PROV}/__fail?on=1`);
+    try {
+      const newestRow = () => page.locator("details table.dense tbody tr").first();
+      const newestStart = () => newestRow().locator("td").first().getAttribute("title").catch(() => null);
+      await page.goto(`${B}/admin/sources/${alice}`);
+      const before = await newestStart();
+      await page.click('button:has-text("Sync channels now")');
+      let row = "";
+      await until(async () => {
+        await page.goto(`${B}/admin/sources/${alice}`);
+        const start = await newestStart();
+        if (!start || start === before) return false;
+        row = ((await newestRow().textContent()) ?? "").replace(/\s+/g, " ");
+        return /\bok\b|\berror\b/i.test(row) && !/running/i.test(row);
+      }, "the sync didn't finish", 60_000);
+      expect(/\bok\b/i.test(row), `sync did not finish OK: ${row.slice(0, 200)}`);
+      expect(!/categories not updated/.test(row), `the sync with films & series off still noted: ${row.slice(0, 200)}`);
+      return "sync OK, no film or series category note";
+    } finally {
+      await fetch(`${PROV}/__fail?on=0`);
+      await playlistVod(true);
+    }
+  });
+  await linuxStep("Films and series stream through the hub under a 300 MB peak: 186,000 films and 50,000 series", async () => {
     // The app process's peak resident memory (VmHWM) during one request. The peak is reset just before the request, so
     // `growth` is what the request needed on top of the level before it. (The JS heap doesn't show buffers or the
     // allocator's own pages, so a buffered answer passed it.)
