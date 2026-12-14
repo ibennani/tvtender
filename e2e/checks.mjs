@@ -1002,6 +1002,8 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(Array.isArray(lineup) && lineup.length > 0, `lineup has ${lineup.length} entries`);
     const numbers = lineup.map((c) => c.GuideNumber);
     expect(numbers.every((n) => n) && new Set(numbers).size === numbers.length, "GuideNumbers empty or repeated");
+    // NHL Network has no guide id at the provider: it stays in the lineup under its channel number.
+    expect(lineup.some((c) => /^\d+$/.test(c.GuideNumber) && /NHL/.test(c.GuideName)), "channel without a guide missing from the lineup");
     expect(!lineup.some((c) => /BBC One/.test(c.GuideName)), "hidden channel in the lineup");
     expect(lineup.every((c) => c.URL.startsWith(`${H}/auto/v`)), "stream URL not on this address");
 
