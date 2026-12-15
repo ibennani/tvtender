@@ -44,6 +44,8 @@ services:
     volumes:
       # Requests to the applier (below) and its answers. The app has no Docker access of its own.
       - control:/control
+      # The saved channel, film and series lists, kept across restarts and updates. Safe to delete.
+      - cache:/cache
     mem_limit: 448m
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -139,3 +141,4 @@ volumes:
   db:
   caddy:
   control:
+  cache:
