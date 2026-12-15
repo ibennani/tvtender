@@ -38,7 +38,7 @@ export function isSyncRunning(sourceId: string) {
 async function loadSource(sourceId: string) {
   return db.source.findUniqueOrThrow({
     where: { id: sourceId },
-    select: { id: true, type: true, username: true, passwordEnc: true, playlistUrlEnc: true, urls: true },
+    select: { id: true, type: true, username: true, passwordEnc: true, playlistUrlEnc: true, vodEnabled: true, urls: true },
   });
 }
 
@@ -319,7 +319,11 @@ async function relinkChannels(sourceId: string, startedAt: Date, created: Set<nu
 
 // ---------- Xtream ----------
 
-async function syncXtream(sourceId: string, source: SourceWithUrls, progress: (n: number) => Promise<void>): Promise<SyncResult> {
+async function syncXtream(
+  sourceId: string,
+  source: SourceWithUrls & { vodEnabled: boolean },
+  progress: (n: number) => Promise<void>,
+): Promise<SyncResult> {
   const { result: info } = await getAccountInfo(source);
   await db.source.update({
     where: { id: sourceId },
@@ -338,8 +342,8 @@ async function syncXtream(sourceId: string, source: SourceWithUrls, progress: (n
     catRows.push({ ext, name: String(c.category_name ?? ext).slice(0, 300), order: i });
   });
   const { catIdByExt, skipped: skippedCats } = await upsertCategories(sourceId, catRows);
-  // Film and series categories: a short list each, read on every full sync. Hidden until an admin shows them.
-  const vod = await syncVodCategories(sourceId, source);
+  // Film and series categories only while the playlist has them on (a short list each, hidden until shown).
+  const vod: VodSyncResult = source.vodEnabled ? await syncVodCategories(sourceId, source) : { kinds: [], problems: [] };
   const counter = categoryCounter();
   let skipped = 0;
 

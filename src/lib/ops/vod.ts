@@ -4,6 +4,7 @@ import { VOD_LISTS, invalidateLists } from "../list-cache";
 import type { VodKind } from "@prisma/client";
 import { audit } from "../audit";
 import { db } from "../db";
+import { refreshVodCategories } from "../vod";
 import type { Via } from "./players";
 
 const meta = (v?: Via) => (v?.via ? { via: v.via, tokenId: v.tokenId ?? null } : {});
@@ -14,6 +15,9 @@ export async function setSourceVod(actorId: string, sourceId: string, on: boolea
   if (!source) return { error: "not_found" } as const;
   if (source.type !== "XTREAM") return { error: "not_xtream" } as const;
   await db.source.update({ where: { id: sourceId }, data: { vodEnabled: on } });
+  // A sync reads the category lists only while the switch is on, so switching on reads them now: the picker isn't empty.
+  // A list that fails is retried by the next sync.
+  if (on) await refreshVodCategories(sourceId).catch((err) => console.error("[vod] categories after switch on:", err instanceof Error ? err.message : "failed"));
   invalidateLists(sourceId, { only: VOD_LISTS });
   await audit(actorId, "source.vodEnabled", sourceId, { on, ...meta(via) });
   return { ok: true as const };

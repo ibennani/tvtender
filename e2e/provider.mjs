@@ -62,6 +62,8 @@ const films = [
 const shows = [
   { name: "Show One", series_id: 6001, category_id: "21", episode: { id: "9001", title: "Pilot" } },
   { name: "Show Two", series_id: 6002, category_id: "22", episode: { id: "9101", title: "Opening" } },
+  // Its info comes without category_id (some providers do that): the hub files it under its series-list category, 22.
+  { name: "Show Three", series_id: 6003, category_id: "22", episode: { id: "9201", title: "Finale" }, noInfoCategory: true },
 ];
 const seriesRow = (s) => ({ num: 0, name: s.name, series_id: s.series_id, cover: "", category_id: s.category_id, rating: "7", last_modified: "0" });
 // About 390 bytes of JSON a title, so 186,000 titles are about 73 MB, like a big provider's list. The plot is padding.
@@ -95,6 +97,10 @@ let activeCons = 0;
 // Films & series fail (GET /__fail?on=1): the provider answers 500 with its address echoed in the body, like a PHP
 // error page does. The checks use this to see that the TV's answers and the app's logs keep the login out.
 let vodFails = false;
+// Category lists that don't parse (GET /__badcats?on=1): the provider answers 200 with an object, not a list.
+let vodCatsBroken = false;
+// Channel syncs that reached the channel list (GET /__syncs), so a check knows a sync has passed its category steps.
+let syncLog = [];
 function guide() {
   const withGuide = chans.filter((c) => c.epg_channel_id && !dropped.has(c.epg_channel_id));
   return `<?xml version="1.0"?><tv>${withGuide.map((c) => `<channel id="${c.epg_channel_id}"><display-name>${c.name}</display-name></channel>`).join("")}${withGuide
@@ -141,9 +147,16 @@ export function startProvider(port) {
         return res.end(`provider error for ${u.href}`);
       }
       if (action === "get_live_categories") return res.end(JSON.stringify(cats));
-      if (action === "get_live_streams") return res.end(JSON.stringify(shortList ? chans.slice(0, shortList) : user === "carol" ? carolChans : chans));
-      if (action === "get_vod_categories") return res.end(JSON.stringify(vodCats));
-      if (action === "get_series_categories") return res.end(JSON.stringify(seriesCats));
+      if (action === "get_live_streams") {
+        syncLog.push(user);
+        return res.end(JSON.stringify(shortList ? chans.slice(0, shortList) : user === "carol" ? carolChans : chans));
+      }
+      // Every category request is logged in the list log (GET /__lists), so "nothing asked" can be checked.
+      if (action === "get_vod_categories" || action === "get_series_categories") {
+        listLog.push(`${action}:*`);
+        if (vodCatsBroken) return res.end(`{"error":"list not available"}`);
+        return res.end(JSON.stringify(action === "get_vod_categories" ? vodCats : seriesCats));
+      }
       if (action === "get_vod_streams") {
         const cat = u.searchParams.get("category_id");
         listLog.push(`get_vod_streams:${cat ?? "*"}`);
@@ -167,7 +180,9 @@ export function startProvider(port) {
         const s = shows.find((x) => String(x.series_id) === u.searchParams.get("series_id"));
         if (!s) return res.end("{}");
         const ep = { id: s.episode.id, episode_num: 1, title: s.episode.title, container_extension: "mkv", direct_source: direct("series", s.episode.id), info: {} };
-        return res.end(JSON.stringify({ info: { ...seriesRow(s), name: s.name }, episodes: { 1: [ep] } }));
+        const info = { ...seriesRow(s), name: s.name };
+        if (s.noInfoCategory) delete info.category_id;
+        return res.end(JSON.stringify({ info, episodes: { 1: [ep] } }));
       }
       if (action) return res.end("[]");
       return res.end(JSON.stringify({
@@ -189,6 +204,16 @@ export function startProvider(port) {
     if (u.pathname === "/__fail") {
       vodFails = u.searchParams.get("on") === "1";
       return res.end("ok");
+    }
+    if (u.pathname === "/__badcats") {
+      vodCatsBroken = u.searchParams.get("on") === "1";
+      return res.end("ok");
+    }
+    if (u.pathname === "/__syncs") {
+      const out = syncLog;
+      if (u.searchParams.get("clear")) syncLog = [];
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify(out));
     }
     if (u.pathname === "/__info") {
       const out = infoLog;

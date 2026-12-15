@@ -153,6 +153,7 @@ model Source {
   vodCategories VodCategory[]
   vodEpisodes VodEpisode[]
   vodFilms    VodFilm[]
+  vodSeries   VodSeries[]
 
   @@index([ownerUserId])
 }
@@ -235,6 +236,17 @@ model VodFilm {
   label    String
 
   @@id([sourceId, filmId])
+}
+
+/// A series' category, kept from the provider's series list, as VodFilm is for films. A series whose info has no
+/// category is filed under this one, so its episodes still play.
+model VodSeries {
+  sourceId String
+  source   Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  seriesId String
+  category String
+
+  @@id([sourceId, seriesId])
 }
 
 model Channel {

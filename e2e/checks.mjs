@@ -29,6 +29,12 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await page.screenshot({ path: `${SHOTS}fail-${results.length}.png`, fullPage: true }).catch(() => {});
     }
   }
+  // Checks that read Linux's /proc (open files, resident memory) can't run elsewhere: listed as skipped, with why.
+  const onLinux = process.platform === "linux";
+  async function linuxStep(name, fn) {
+    if (onLinux) return step(name, fn);
+    results.push(["SKIP", name, `needs Linux's /proc; this run is on ${process.platform}`]);
+  }
   const expect = (cond, msg) => { if (!cond) throw new Error(msg); };
   // Server actions update the page after the URL changes: poll instead of reading once.
   // Inside until(), only use the non-waiting readers below. innerText() and friends wait up to
@@ -577,6 +583,8 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   const tvPlay = (path) => admin.request.get(`${B}${path}`, { maxRedirects: 0 });
   // The fake provider's log of list requests ("get_vod_streams:11", "get_series:*", …); `clear` empties it after reading.
   const providerLists = async (clear = false) => (await fetch(`${PROV}/__lists${clear ? "?clear=1" : ""}`)).json();
+  // The playlists whose channel list the hub asked for (each channel sync gets there after its film and series categories).
+  const providerSyncs = async (clear = false) => (await fetch(`${PROV}/__syncs${clear ? "?clear=1" : ""}`)).json();
   // The film ids the hub asked get_vod_info for, since the last clear.
   const providerInfos = async (clear = false) => (await fetch(`${PROV}/__info${clear ? "?clear=1" : ""}`)).json();
   // Reads a TV's answer without keeping it. Returns its status, the bytes read, and the error if reading broke off.
@@ -713,7 +721,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await until(async () => (await text()).includes("10 film categories hidden."), "bulk hide of ten notice missing");
     }
   });
-  await step("A list that breaks off mid-way fails for the TV, and no temporary file or open file is left behind", async () => {
+  await linuxStep("A list that breaks off mid-way fails for the TV, and no temporary file or open file is left behind", async () => {
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films&q=${encodeURIComponent("US| MOVIES BROKEN")}`);
     await page.locator('button:has-text("Show matching")').click();
     await until(async () => (await text()).includes("1 film category shown."), "bulk show notice missing");
@@ -859,7 +867,39 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(!logs.includes("username=") && !logs.includes("password="), "login parameters in the app log");
     return "lists empty, info {}, sync message and app log without the login or server address";
   });
-  await step("Films and series stream through the hub under a 300 MB peak: 186,000 films and 50,000 series", async () => {
+  await step("Films & series off: a sync doesn't read their categories, so its log has no note about them", async () => {
+    // Failing films & series answers make a note if the sync asks for them; with the switch off it must not ask.
+    await playlistVod(false);
+    await fetch(`${PROV}/__fail?on=1`);
+    try {
+      const newestRow = () => page.locator("details table.dense tbody tr").first();
+      const newestStart = () => newestRow().locator("td").first().getAttribute("title").catch(() => null);
+      await page.goto(`${B}/admin/sources/${alice}`);
+      const before = await newestStart();
+      await page.click('button:has-text("Sync channels now")');
+      let row = "";
+      let status = "";
+      let seen = "";
+      await until(async () => {
+        await page.goto(`${B}/admin/sources/${alice}`);
+        const start = await newestStart();
+        seen = `newest start ${start} (before ${before})`;
+        if (!start || start === before) return false;
+        // The status cell alone: the row's text runs its cells together.
+        status = ((await newestRow().locator("td").nth(2).textContent()) ?? "").trim();
+        row = ((await newestRow().textContent()) ?? "").replace(/\s+/g, " ");
+        seen += `; status ${status}`;
+        return status === "OK" || status === "ERROR";
+      }, "x", 60_000).catch((err) => { throw new Error(`the sync didn't finish: ${seen}`); });
+      expect(status === "OK", `sync did not finish OK (status ${status}): ${row.slice(0, 200)}`);
+      expect(!/categories not updated/.test(row), `the sync with films & series off still noted: ${row.slice(0, 200)}`);
+      return "sync OK, no film or series category note";
+    } finally {
+      await fetch(`${PROV}/__fail?on=0`);
+      await playlistVod(true);
+    }
+  });
+  await linuxStep("Films and series stream through the hub under a 300 MB peak: 186,000 films and 50,000 series", async () => {
     // The app process's peak resident memory (VmHWM) during one request. The peak is reset just before the request, so
     // `growth` is what the request needed on top of the level before it. (The JS heap doesn't show buffers or the
     // allocator's own pages, so a buffered answer passed it.)
@@ -942,6 +982,61 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await playlistVod(true);
     expect((await tvJson("get_vod_categories")).length === 2, "films not back with the playlist on");
     return "off and on again";
+  });
+  await step("Playlist films & series off: a channel sync asks for no film or series categories; on again reads them at once", async () => {
+    await playlistVod(false);
+    try {
+      await providerLists(true);
+      await providerSyncs(true);
+      await page.goto(`${B}/admin/sources/${alice}`);
+      await page.click('button:has-text("Sync channels now")');
+      await until(async () => (await providerSyncs()).includes("alice"), "the sync didn't reach the channel list", 60_000);
+      const asked = (await providerLists(true)).filter((c) => /categories$|categories:/.test(c));
+      expect(asked.length === 0, `film or series categories asked with the switch off: ${asked.join(", ")}`);
+    } finally {
+      await playlistVod(true);
+    }
+    const read = await providerLists(true);
+    expect(read.includes("get_vod_categories:*") && read.includes("get_series_categories:*"), `switching on didn't read both lists at once: ${read.join(", ")}`);
+    return "sync with the switch off: no category request; switching on: both lists read";
+  });
+  await step("A film or series category list that doesn't parse doesn't mark the playlist's mirror Failing", async () => {
+    // Switching on reads both category lists at once, and nothing after it reads a channel list that would clear a
+    // failure: so a broken answer here is what the mirror would show, if the category calls wrote its health.
+    await playlistVod(false);
+    await fetch(`${PROV}/__badcats?on=1`);
+    try {
+      await providerLists(true);
+      await playlistVod(true);
+      const asked = await providerLists(true);
+      expect(asked.includes("get_vod_categories:*") && asked.includes("get_series_categories:*"), `the category lists weren't asked: ${asked.join(", ")}`);
+      await page.goto(`${B}/admin/sources/${alice}`);
+      const failing = await page.locator("span.status.error", { hasText: "Failing" }).count();
+      expect(failing === 0, `${failing} server address(es) marked Failing after a broken category answer`);
+    } finally {
+      await fetch(`${PROV}/__badcats?on=0`);
+    }
+    return "both category lists answered broken; no server address marked Failing";
+  });
+  await step("A series whose info has no category is filed under its list's category, so its episodes play", async () => {
+    // Show Three (6003) is in category 22; its info comes without category_id, so only the series list says where it is.
+    await page.goto(`${B}/admin/sources/${alice}/vod?kind=series`);
+    await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Show")').click();
+    await until(async () => (await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Hide")').count()) === 1, "series comedy not shown");
+    try {
+      const list = await tvJson("get_series", "&category_id=22");
+      expect(list.some((x) => String(x.series_id) === "6003"), "Show Three not in its category's list");
+      const info = await tvJson("get_series_info", "&series_id=6003");
+      expect(Object.keys(info.info ?? {}).length > 0, "Show Three's info came back empty without its category");
+      expect(JSON.stringify(info.episodes ?? {}).includes('"9201"'), "Show Three's episode is missing from its info");
+      const play = await tvPlay(`/series/${living.username}/${living.password}/9201.mkv`);
+      expect(play.status() === 302 && (play.headers()["location"] ?? "").startsWith(`${PROV}/series/alice/pw1/9201.mkv`), `episode 9201 -> ${play.status()}`);
+    } finally {
+      await page.goto(`${B}/admin/sources/${alice}/vod?kind=series`);
+      await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Hide")').click();
+      await until(async () => (await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Show")').count()) === 1, "series comedy not hidden again");
+    }
+    return "info without category filed under 22 from the list; episode redirects";
   });
 
   await step("Player logins: 10 wrong logins from one address get 429 with Retry-After; right logins still work from it", async () => {

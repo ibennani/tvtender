@@ -77,6 +77,7 @@ try {
     databaseDir: join(tmp, "pg"),
     user: "postgres",
     // Postgres refuses to run as root: when the runner is root (containers), create and run as a postgres system user.
+    // Elsewhere (Windows, a normal user) there is no getuid, and creating a user would need groupadd, which fails.
     createPostgresUser: process.getuid?.() === 0,
     password: "pw",
     port: pgPort,
@@ -149,14 +150,15 @@ ${boot}`);
   });
 
   console.log("");
-  for (const [s, n, note] of results) console.log(`${s === "PASS" ? "✔" : "✘"} ${n}${note ? `  — ${note}` : ""}`);
+  for (const [s, n, note] of results) console.log(`${s === "PASS" ? "✔" : s === "SKIP" ? "–" : "✘"} ${n}${note ? `  — ${note}` : ""}`);
   const passed = results.filter((r) => r[0] === "PASS").length;
-  console.log(`\n${passed}/${results.length} passed`);
+  const skipped = results.filter((r) => r[0] === "SKIP").length;
+  console.log(`\n${passed}/${results.length - skipped} passed${skipped ? `, ${skipped} skipped` : ""}`);
   if (problems.length) console.log(`\nProblems seen while browsing:\n- ${problems.join("\n- ")}`);
   else console.log("No page errors, console errors or 5xx/404 responses.");
   if (/⨯|Error:/.test(appLog)) console.log(`\nServer log had errors:\n${appLog.split("\n").filter((l) => /⨯|Error/.test(l)).slice(0, 20).join("\n")}`);
   console.log(`Screenshots: ${join(here, "shots")}`);
-  failed = passed !== results.length || problems.length > 0;
+  failed = passed !== results.length - skipped || problems.length > 0;
 } catch (err) {
   console.error(`\n[e2e] setup failed: ${err.message}`);
 } finally {

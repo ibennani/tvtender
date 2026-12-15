@@ -1,5 +1,6 @@
 // Films & series (VOD) from an Xtream provider. Stored here: the categories (they start hidden), the series of
-// known episodes, and each film's category and label, so a play doesn't need the provider's API.
+// known episodes, each film's category and label, and each series' category, so a play doesn't need the
+// provider's API.
 // Titles are otherwise never kept: the player API asks the provider for them when a TV asks, and filters the
 // answer to the categories an admin has shown. Video never goes through this server: a play is a
 // redirect to the provider, like live channels (see redirect-stream.ts).
@@ -37,7 +38,7 @@ export async function syncVodCategories(sourceId: string, source: SourceWithUrls
   for (const kind of ["FILM", "SERIES"] as const) {
     let cats;
     try {
-      ({ result: cats } = await getCategories(source, CATEGORY_ACTION[kind]));
+      ({ result: cats } = await getCategories(source, CATEGORY_ACTION[kind], { recordHealth: false }));
     } catch (err) {
       const label = kind === "FILM" ? "film" : "series";
       result.problems.push(`${label} categories not updated (${safeProviderError(err, source)})`);
@@ -78,6 +79,19 @@ async function categorySnapshot(sourceId: string) {
     select: { kind: true, extId: true, name: true, sortOrder: true, hidden: true },
   });
   return rows.map((c) => `${c.kind}|${c.extId}|${c.name}|${c.sortOrder}|${c.hidden}`).join("\n");
+}
+
+/**
+ * Reads the categories right away when an admin switches films & series on, so the picker isn't empty until
+ * the next channel sync. Does nothing when the playlist is off or is not an Xtream playlist.
+ */
+export async function refreshVodCategories(sourceId: string): Promise<VodSyncResult> {
+  const source = await db.source.findUniqueOrThrow({
+    where: { id: sourceId },
+    select: { id: true, type: true, username: true, passwordEnc: true, vodEnabled: true, urls: true },
+  });
+  if (source.type !== "XTREAM" || !source.vodEnabled) return { kinds: [], problems: [] };
+  return syncVodCategories(sourceId, source);
 }
 
 /** Drops stored categories the provider no longer lists, for the kinds that were read successfully. */
@@ -125,7 +139,7 @@ async function* providerItems(source: SourceWithUrls, requests: Record<string, s
   for (const [n, params] of requests.entries()) {
     const path = join(dir, `list-${n}.json`);
     try {
-      await downloadProviderList(source, params, path);
+      await downloadProviderList(source, params, path, { recordHealth: false });
     } catch (err) {
       console.error("[vod]", params.action, safeProviderError(err, source));
       failed.any = true; // the answer is then sent but not saved (see Built.incomplete in list-cache.ts)
@@ -190,6 +204,7 @@ export async function vodListBuilt(ctx: PlayerContext, kind: VodKind, action: st
             }
             let batch = "";
             const films: StoredFilm[] = [];
+            const series: StoredSeries[] = [];
             let n = 0;
             for (; n < 500 && !finished; ) {
               const next = await items!.next();
@@ -201,6 +216,10 @@ export async function vodListBuilt(ctx: PlayerContext, kind: VodKind, action: st
               if (!allowed.has(String(item.category_id))) continue;
               // A film seen in a list is kept, so its plays don't need the provider's info (see vodPlayLabel).
               if (kind === "FILM" && item.stream_id != null) films.push(filmRow(String(item.stream_id), { movie_data: item }));
+              // A series' category is kept too: its info may come without one (see seriesCategory).
+              if (kind === "SERIES" && item.series_id != null && item.category_id != null) {
+                series.push({ seriesId: String(item.series_id), category: String(item.category_id) });
+              }
               // The provider's direct link would play without this server's checks, so the player gets none.
               item.direct_source = "";
               batch += (written++ ? "," : "") + JSON.stringify(item);
@@ -208,6 +227,7 @@ export async function vodListBuilt(ctx: PlayerContext, kind: VodKind, action: st
             }
             tick(n);
             await storeFilms(ctx.source.id, films);
+            await storeSeries(ctx.source.id, series);
             if (batch) controller.enqueue(enc.encode(batch));
             if (finished) {
               controller.enqueue(enc.encode("]"));
@@ -230,28 +250,39 @@ export async function vodListBuilt(ctx: PlayerContext, kind: VodKind, action: st
 
 // What a play is checked against: a film's category and label come from the film table, written when the film is
 // listed or its info is asked; an episode's come from the episode table, written when its series is opened.
-/** Asks the provider for one film's or series' info. Remembers the episodes of a series in the database. */
+/** Asks the provider for one film's or series' info. Info calls never mark a mirror as working or failing. */
 async function providerInfo(source: SourceWithUrls, kind: VodKind, id: string): Promise<Record<string, unknown> | null> {
   const params: Record<string, string> = kind === "FILM" ? { action: "get_vod_info", vod_id: id } : { action: "get_series_info", series_id: id };
-  let data: Record<string, unknown> | null = null;
   try {
-    const { result } = await providerApiJson(source, params);
-    if (result && typeof result === "object" && !Array.isArray(result)) data = result as Record<string, unknown>;
+    const { result } = await providerApiJson(source, params, { recordHealth: false });
+    if (result && typeof result === "object" && !Array.isArray(result)) return result as Record<string, unknown>;
   } catch {
     return null;
   }
-  if (data && kind === "SERIES") await learnEpisodes(source.id, id, data);
-  return data;
+  return null;
+}
+
+/**
+ * A series' category: from its info, or when the info has none, from the series list it was seen in. Without
+ * either, the series is unknown here (as before this fallback), and its info is `{}` for a TV.
+ */
+async function seriesCategory(sourceId: string, seriesId: string, data: Record<string, unknown>): Promise<string | null> {
+  const fromInfo = (data.info as { category_id?: unknown } | undefined)?.category_id;
+  if (fromInfo != null && String(fromInfo) !== "") return String(fromInfo);
+  const row = await db.vodSeries.findUnique({
+    where: { sourceId_seriesId: { sourceId, seriesId } },
+    select: { category: true },
+  });
+  return row?.category ?? null;
 }
 
 /**
  * Writes each episode of a series (from its info) with its series, category and label, so a play after a restart
  * still knows what to check. Upserted, so a series opened again picks up changes.
  */
-async function learnEpisodes(sourceId: string, seriesId: string, data: Record<string, unknown>) {
+async function learnEpisodes(sourceId: string, seriesId: string, category: string, data: Record<string, unknown>) {
   const info = (data.info ?? {}) as Record<string, unknown>;
   const series = String(info.name ?? "series");
-  const category = String(info.category_id ?? "");
   const episodes = data.episodes && typeof data.episodes === "object" ? Object.values(data.episodes as Record<string, unknown>) : [];
   // A map keeps one row per episode id: the upsert below can't touch the same row twice in one statement.
   const labels = new Map<string, string>();
@@ -283,9 +314,13 @@ export async function vodInfoJson(ctx: PlayerContext, kind: VodKind, id: string)
   if (!vodOn(ctx) || !/^\d+$/.test(id)) return {};
   const data = await providerInfo(ctx.source, kind, id);
   if (!data) return {};
-  const category = kind === "FILM" ? (data.movie_data as { category_id?: unknown } | undefined)?.category_id : (data.info as { category_id?: unknown } | undefined)?.category_id;
+  const category =
+    kind === "FILM"
+      ? (data.movie_data as { category_id?: unknown } | undefined)?.category_id
+      : await seriesCategory(ctx.source.id, id, data);
   if (category == null || !(await isShown(ctx.source.id, kind, String(category)))) return {};
   if (kind === "FILM") await storeFilms(ctx.source.id, [filmRow(id, data)]);
+  else await learnEpisodes(ctx.source.id, id, String(category), data);
   if (data.movie_data && typeof data.movie_data === "object") (data.movie_data as Record<string, unknown>).direct_source = "";
   return data;
 }
@@ -327,6 +362,31 @@ async function storeFilms(sourceId: string, films: StoredFilm[]) {
         WHERE ("VodFilm"."category", "VodFilm"."label") IS DISTINCT FROM (EXCLUDED."category", EXCLUDED."label")`;
   } catch {
     console.error("[vod] films not stored");
+  }
+}
+
+/** A series' category, kept from the provider's series list. */
+type StoredSeries = { seriesId: string; category: string };
+
+/**
+ * Keeps series categories (upserted, one row per series), with the same rules as storeFilms: only a changed row is
+ * written, and a failure is logged without stopping the list.
+ */
+async function storeSeries(sourceId: string, rows: StoredSeries[]) {
+  if (!rows.length) return;
+  const json = JSON.stringify(rows.map((r) => ({ s: r.seriesId, c: r.category })));
+  try {
+    // DISTINCT ON and the list position: as in storeFilms, a repeated series keeps its last entry.
+    await db.$executeRaw`
+      INSERT INTO "VodSeries" ("sourceId", "seriesId", "category")
+      SELECT DISTINCT ON (r.s) ${sourceId}::text, r.s, r.c
+      FROM ROWS FROM (jsonb_to_recordset(${json}::jsonb) AS (s text, c text)) WITH ORDINALITY AS r(s, c, pos)
+      ORDER BY r.s, r.pos DESC
+      ON CONFLICT ("sourceId", "seriesId") DO UPDATE
+        SET "category" = EXCLUDED."category"
+        WHERE "VodSeries"."category" IS DISTINCT FROM EXCLUDED."category"`;
+  } catch {
+    console.error("[vod] series categories not stored");
   }
 }
 
