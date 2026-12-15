@@ -2,11 +2,12 @@
 // films and series). Each answer is kept on disk, gzipped, per source and per player login, and served from
 // there. A saved answer is rebuilt in the background once it is older than LIST_CACHE_MAX_AGE_MIN (served
 // meanwhile), and every LIST_CACHE_REFRESH_MIN at the latest. Admin changes drop the saved answer at once;
-// provider syncs and guide refreshes mark it stale, so the next request rebuilds it before answering.
+// provider syncs and guide refreshes mark it stale: it is still served while a new one is built in the background.
 // Nothing is held in memory but the bookkeeping: an answer is a file, streamed out in chunks.
 //
 // State lives on globalThis: Next.js gives each route its own module graph, and the queue, the in-flight
 // builds and the invalidation counters must be shared by all of them.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { createGunzip, createGzip } from "node:zlib";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -86,12 +87,25 @@ function gen(sourceId: string) {
 
 /**
  * Something that changes what a source's lists say. `loginId` limits it to one player login. `data` means a
- * provider sync or guide refresh: saved answers are kept as the baseline for the 80 % check and rebuilt before
- * the next answer. Without it (admin changes) the saved answers are deleted: hidden means hidden.
+ * provider sync or guide refresh: saved answers are kept as the baseline for the 80 % check and rebuilt in the
+ * background (they are served meanwhile). Without it (admin changes) the saved answers are deleted: hidden means hidden.
  */
-export type Invalidation = { loginId?: string; data?: boolean; only?: string[] };
+// `hard` keeps a change hard inside a provider sync (it hides channels an admin chose to hide).
+export type Invalidation = { loginId?: string; data?: boolean; only?: string[]; hard?: boolean };
+
+// Set by asSync(): the rest of a provider sync or guide refresh runs inside it. Shared like the rest of the state.
+const G2 = globalThis as typeof globalThis & { __tvtListCacheSync?: AsyncLocalStorage<true> };
+const inSync = (G2.__tvtListCacheSync ??= new AsyncLocalStorage<true>());
+
+/**
+ * Runs a provider sync or guide refresh. Every list change made inside it counts as data: the saved answers keep
+ * being served and are rebuilt in the background. (Dropping them would send the next TV to a cold build, and
+ * the check against a cut-off provider answer would have nothing to compare with.)
+ */
+export const asSync = <T>(fn: () => Promise<T>) => inSync.run(true, fn);
 
 export function invalidateLists(sourceId: string, opts: Invalidation = {}) {
+  if (!opts.data && !opts.hard && inSync.getStore()) opts = { ...opts, data: true };
   state.gens.set(sourceId, ++state.seq);
   dropOrStale(opts.loginId ? join(ROOT, sourceId, opts.loginId) : join(ROOT, sourceId), opts);
 }
@@ -179,8 +193,9 @@ const tryUnlink = (p: string) => {
 const CACHE_HEADERS = { "Cache-Control": "private, max-age=0, must-revalidate" };
 
 /** A saved answer, streamed from disk (unpacked on the fly). */
-function fromFile(req: Request, meta: Meta, gzPath: string): Response {
-  const base = { ...CACHE_HEADERS, "Content-Type": meta.contentType, ETag: `W/"${meta.etag}"` };
+function fromFile(req: Request, meta: Meta, gzPath: string, from: "hit" | "stale"): Response {
+  // X-List-Cache: hit (saved), stale (saved, being rebuilt), miss (built for this request).
+  const base = { ...CACHE_HEADERS, "Content-Type": meta.contentType, ETag: `W/"${meta.etag}"`, "X-List-Cache": from };
   if ((req.headers.get("if-none-match") ?? "").includes(meta.etag)) return new Response(null, { status: 304, headers: base });
   const body = Readable.toWeb(createReadStream(gzPath).pipe(createGunzip())) as unknown as ReadableStream<Uint8Array>;
   return new Response(body, { headers: base });
@@ -197,9 +212,12 @@ export async function serveList(req: Request, ctx: PlayerContext, endpoint: stri
   const key = join(dir, name);
   const saved = readEntry(dir, name);
 
-  if (saved && !saved.meta.stale) {
-    if (Date.now() - saved.meta.createdAt > MAX_AGE_MS) enqueue(key, () => rebuild(ctx, endpoint, params, key, saved.meta));
-    return fromFile(req, saved.meta, saved.gzPath);
+  // A saved answer is always sent. When a sync or guide refresh marked it stale, or it is older than the max age,
+  // a new one is built in the background (one at a time); a film list takes a minute to build, no TV waits for that.
+  if (saved) {
+    const old = saved.meta.stale || Date.now() - saved.meta.createdAt > MAX_AGE_MS;
+    if (old) enqueue(key, () => rebuild(ctx, endpoint, params, key, saved.meta));
+    return fromFile(req, saved.meta, saved.gzPath, old ? "stale" : "hit");
   }
 
   // Single-flight: whoever gets here first holds the key until its build is saved (or dropped). The marker is
@@ -216,19 +234,6 @@ export async function serveList(req: Request, ctx: PlayerContext, endpoint: stri
     if (state.inflight.get(key) === marker) state.inflight.delete(key);
     release();
   };
-
-  // Stale (a provider sync or guide refresh changed it): rebuild before answering; the saved copy is the baseline.
-  if (saved) {
-    try {
-      await rebuild(ctx, endpoint, params, key, saved.meta);
-    } catch (err) {
-      log(`rebuild of ${endpoint} for source ${ctx.source.id} failed (${(err as Error)?.name ?? "error"}): the saved copy is served`);
-      done();
-      return fromFile(req, saved.meta, saved.gzPath);
-    }
-    done();
-    return serveList(req, ctx, endpoint, params);
-  }
 
   // Nothing saved: answer as the builder streams, and save the same bytes while the client reads.
   const gen0 = gen(ctx.source.id);
@@ -250,7 +255,7 @@ export async function serveList(req: Request, ctx: PlayerContext, endpoint: stri
     .then((w) => finish(ctx, endpoint, params, dir, name, w, null, gen0))
     .catch((err) => log(`saving ${endpoint} for source ${ctx.source.id} failed (${(err as Error)?.name ?? "error"})`))
     .finally(done);
-  return new Response(written.client!, { headers: { ...CACHE_HEADERS, "Content-Type": built.contentType } });
+  return new Response(written.client!, { headers: { ...CACHE_HEADERS, "Content-Type": built.contentType, "X-List-Cache": "miss" } });
 }
 
 // ---------- Building ----------

@@ -135,7 +135,7 @@ async function apply(targetId: string, snap: Snapshot): Promise<Carried> {
     if (ids.length) out.hiddenCats = (await db.category.updateMany({ where: { id: { in: ids } }, data: { hidden: true } })).count;
   }
 
-  if (total(out)) invalidateLists(targetId);
+  if (total(out)) invalidateLists(targetId, { hard: true }); // hides channels: the old list must not be sent
   if (out.guide || out.hiddenChannels || out.hiddenCats || out.names) await requestGuideRefresh(targetId);
   return out;
 }

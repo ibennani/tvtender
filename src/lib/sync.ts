@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { invalidateLists } from "./list-cache";
+import { asSync, invalidateLists } from "./list-cache";
 import { applyPendingFixes } from "./carry-fixes";
 import { relinkLists } from "./channel-list";
 import { afterSyncTvIds } from "./tv-ids";
@@ -464,7 +464,10 @@ async function syncPlaylist(
 /**
  * Full channel sync. Channels and categories missing from a successful sync are deleted.
  */
-export async function syncChannels(sourceId: string): Promise<void> {
+/** A provider sync: list changes made while it runs are data changes for the saved player lists (list-cache.ts). */
+export const syncChannels = (sourceId: string): Promise<void> => asSync(() => syncChannelsNow(sourceId));
+
+async function syncChannelsNow(sourceId: string): Promise<void> {
   if (running.has(sourceId)) return;
   running.add(sourceId);
   const log = await db.syncLog.create({ data: { sourceId, type: "CHANNELS" } });

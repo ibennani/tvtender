@@ -3,6 +3,8 @@
 // fake provider. Each step records PASS/FAIL and carries on; page errors, console errors and
 // 5xx/404 responses seen along the way are collected too.
 import fs from "node:fs";
+import http from "node:http";
+import zlib from "node:zlib";
 import { chromium } from "playwright";
 
 /**
@@ -10,7 +12,7 @@ import { chromium } from "playwright";
  *   base: the hub's URL; provider: the fake provider's URL; shotsDir: where screenshots go (ends with
  *   a path separator); channel: "chrome"/"msedge" to use an installed browser, or unset for Playwright's.
  */
-export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, channel, phone = false, appLog = () => "", setupCode, admin: firstAdmin, applier }) {
+export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, channel, phone = false, appLog = () => "", setupCode, admin: firstAdmin, applier, cacheDir }) {
   fs.mkdirSync(SHOTS, { recursive: true });
   const results = [];
   const problems = [];
@@ -55,6 +57,20 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       if (r.status() >= 500 || (r.status() === 404 && r.request().resourceType() !== "document")) problems.push(`${who} HTTP ${r.status()} ${r.url()}`);
     });
   }
+
+  // A plain request with the headers exactly as given (Playwright's would unzip and add its own).
+  const rawGet = (url, headers = {}) =>
+    new Promise((ok, fail) => {
+      const t0 = Date.now();
+      http
+        .get(url, { headers: { "accept-encoding": "identity", ...headers } }, (res) => {
+          const parts = [];
+          res.on("data", (d) => parts.push(d));
+          res.on("end", () => ok({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts), ms: Date.now() - t0 }));
+          res.on("error", fail);
+        })
+        .on("error", fail);
+    });
 
   const browser = await chromium.launch({ channel, headless: true });
   // Phone mode: a 390px-wide touch screen, and every screenshot also checks for sideways scrolling.
@@ -1399,6 +1415,103 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await page.locator('input[name="confirm"]').check();
     await Promise.all([page.waitForURL(/ok=deleted/), page.click('button:has-text("Delete playlist")')]);
     return `5 of 7 kept (ESPN unclear); Weather moved off 100; Spare unchanged; back on Alice: CNN 100`;
+  });
+  await step("List cache: a hidden category and a shown one change the stored lists at once; the stored answer is the built one, byte for byte", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const lists = { streams: `${B}/player_api.php?${q}&action=get_live_streams`, cats: `${B}/player_api.php?${q}&action=get_live_categories`, guide: `${B}/xmltv.php?${q}` };
+    const names = async () => JSON.parse((await rawGet(lists.cats)).body.toString()).map((c) => c.category_name).join();
+    // Warm: the second answer is a stored one.
+    await rawGet(lists.streams);
+    const warm = await rawGet(lists.streams);
+    expect(warm.headers["x-list-cache"] === "hit", `second answer: ${warm.headers["x-list-cache"]}`);
+    expect(JSON.parse(warm.body.toString()).length === 7, "7 channels expected");
+
+    // Hide US| SPORTS: the very next answers are built again, without it.
+    await page.goto(`${B}/admin/sources/${alice}/categories?q=SPORTS`);
+    await page.locator("tr", { hasText: "US| SPORTS" }).locator('button:has-text("Hide")').click();
+    await until(async () => {
+      await page.reload();
+      return (await page.locator("tr", { hasText: "US| SPORTS" }).locator('button:has-text("Show")').count()) === 1;
+    }, "US| SPORTS not hidden");
+    const built = await rawGet(lists.streams);
+    expect(built.headers["x-list-cache"] === "miss", `after hiding: ${built.headers["x-list-cache"]}`);
+    const rows = JSON.parse(built.body.toString());
+    expect(rows.length === 4 && !rows.some((r) => r.name === "ESPN"), `hidden category still listed: ${rows.map((r) => r.name)}`);
+    expect(!(await names()).includes("SPORTS"), "hidden category in the category list");
+    const guide = await rawGet(lists.guide);
+    expect(!guide.body.toString().includes('"ESPN.us"'), "hidden channel's guide still sent");
+    // The stored copy is what was built.
+    const stored = await rawGet(lists.streams);
+    expect(stored.headers["x-list-cache"] === "hit", `stored answer: ${stored.headers["x-list-cache"]}`);
+    expect(stored.body.equals(built.body), "stored answer differs from the built one");
+
+    // Show it again: the lists are back at once.
+    await page.locator("tr", { hasText: "US| SPORTS" }).locator('button:has-text("Show")').click();
+    await until(async () => {
+      await page.reload();
+      return (await page.locator("tr", { hasText: "US| SPORTS" }).locator('button:has-text("Hide")').count()) === 1;
+    }, "US| SPORTS not shown");
+    const back = JSON.parse((await rawGet(lists.streams)).body.toString());
+    expect(back.length === 7, `shown again: ${back.length}`);
+    expect((await names()).includes("US| SPORTS"), "shown category missing from the list");
+    return `hide and show both reach the TV on the next request (built: encoding ${built.headers["content-encoding"]}, stored: ${stored.headers["content-encoding"]}, vary ${stored.headers.vary})`;
+  });
+  await step("List cache: stored answers are gzip files on disk, sent with a tag and without no-store, and fast", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const files = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith(".gz"));
+    for (const [name, url] of [["channels", `${B}/player_api.php?${q}&action=get_live_streams`], ["guide", `${B}/xmltv.php?${q}`]]) {
+      await rawGet(url); // make sure one is stored
+      const plain = await rawGet(url);
+      expect(plain.headers["x-list-cache"] === "hit", `${name}: ${plain.headers["x-list-cache"]}`);
+      // A client that accepts gzip gets the same bytes (the proxy in front does the zipping; Next drops Content-Encoding from a route).
+      const gz = await rawGet(url, { "accept-encoding": "gzip" });
+      expect(gz.body.equals(plain.body), `${name}: answer changes with Accept-Encoding`);
+      expect(/json|xml/.test(plain.headers["content-type"] ?? ""), `${name}: content type ${plain.headers["content-type"]}`);
+      expect(!/no-store/.test(plain.headers["cache-control"] ?? ""), `${name}: no-store on a stored answer`);
+      const etag = plain.headers.etag;
+      expect(etag && etag === gz.headers.etag, `${name}: tag ${etag} / ${gz.headers.etag}`);
+      const same = await rawGet(url, { "if-none-match": etag });
+      expect(same.status === 304 && same.body.length === 0, `${name}: If-None-Match gave ${same.status}`);
+      expect(plain.ms < 1000, `${name}: stored answer took ${plain.ms} ms`);
+      // On disk: gzip, and unzipping it gives exactly what was sent.
+      const onDisk = files(cacheDir).map((f) => fs.readFileSync(`${cacheDir}/${f}`)).filter((b) => b[0] === 0x1f && b[1] === 0x8b).map((b) => zlib.gunzipSync(b));
+      expect(onDisk.some((b) => b.equals(plain.body)), `${name}: no stored gzip file holds the answer (${onDisk.length} files)`);
+    }
+    return "channels and guide";
+  });
+  await step("List cache: a cut-off list from the provider doesn't replace the stored one; a whole one does", async () => {
+    const q = `username=${living.username}&password=${living.password}`;
+    const url = `${B}/player_api.php?${q}&action=get_live_streams`;
+    const count = async () => Number((await innerTextOf(page.locator(".stat .value").first())).replace(/,/g, ""));
+    const sync = async (want) => {
+      await page.goto(`${B}/admin/sources/${alice}`);
+      await page.getByRole("button", { name: "Sync channels now" }).click();
+      await until(async () => {
+        await page.reload();
+        return want(await count());
+      }, "the sync never finished");
+    };
+    await rawGet(url);
+    expect(JSON.parse((await rawGet(url)).body.toString()).length === 7, "7 channels before");
+    await fetch(`${PROV}/__short?n=2`);
+    try {
+      await sync((n) => n === 2);
+      // The playlist now has 2 channels. The TV still gets the stored 7 while the new answer is turned down.
+      const during = await rawGet(url);
+      expect(JSON.parse(during.body.toString()).length === 7 && during.headers["x-list-cache"] === "stale", `the stored answer was replaced by a cut-off one (${during.headers["x-list-cache"]})`);
+      await until(() => /\[list-cache\] kept the saved live-streams/.test(appLog()), "no note about keeping the earlier list", 30_000);
+      const later = await rawGet(url);
+      expect(JSON.parse(later.body.toString()).length === 7 && later.headers["x-list-cache"] === "hit", `later: ${later.headers["x-list-cache"]}`);
+      expect(!appLog().includes(living.password) && !appLog().includes("pw1"), "a password reached the log");
+    } finally {
+      await fetch(`${PROV}/__short?n=0`);
+    }
+    await sync((n) => n >= 9);
+    await until(async () => {
+      const r = await rawGet(url);
+      return r.headers["x-list-cache"] === "hit" && JSON.parse(r.body.toString()).length === 7;
+    }, "the whole list never replaced the stored one", 30_000);
+    return "kept 7 while the provider sent 2; 7 again after";
   });
   await step("Delete Mom: playlists back to unassigned, players gone", async () => {
     await page.goto(`${B}/admin/users`);

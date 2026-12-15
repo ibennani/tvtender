@@ -33,7 +33,12 @@ export function startApplier(dir) {
     if (result) lines.push(`result_id=${result.id}`, `result=${result.outcome}`, `result_reason=${result.reason}`, `result_at=${result.at}`);
     if (check) lines.push(`check_id=${check.id}`, `check_busy=${check.busy}`);
     fs.writeFileSync(join(state, "status.new"), lines.join("\n") + "\n");
-    fs.renameSync(join(state, "status.new"), join(state, "status"));
+    // On Windows the rename fails while the app has the file open: the next tick writes it again.
+    try {
+      fs.renameSync(join(state, "status.new"), join(state, "status"));
+    } catch (err) {
+      if (err?.code !== "EPERM" && err?.code !== "EBUSY") throw err;
+    }
   };
   const done = (id, outcome, reason = "") => (result = { id, outcome, reason, at: now() });
   const needed = (setup, port) =>
