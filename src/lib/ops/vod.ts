@@ -1,9 +1,9 @@
 // Films & series switches and category visibility shared by the admin pages (vod-actions) and the MCP tools.
 // Callers check who is allowed and pass that person's id in as `actorId`.
+import { VOD_LISTS, invalidateLists } from "../list-cache";
 import type { VodKind } from "@prisma/client";
 import { audit } from "../audit";
 import { db } from "../db";
-import { VOD_LISTS, invalidateLists } from "../list-cache";
 import type { Via } from "./players";
 
 const meta = (v?: Via) => (v?.via ? { via: v.via, tokenId: v.tokenId ?? null } : {});
@@ -48,7 +48,7 @@ export async function setVodCategoriesHidden(
     },
     data: { hidden: input.hidden },
   });
-  if (res.count) invalidateLists(input.sourceId, { only: VOD_LISTS });
+  invalidateLists(input.sourceId, { only: VOD_LISTS });
   await audit(actorId, "vod.categories", input.sourceId, {
     kind: input.kind,
     hidden: input.hidden,

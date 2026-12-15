@@ -82,12 +82,28 @@ const state: State = (G.__tvtListCache ??= {
 
 const log = (msg: string) => console.warn(`[list-cache] ${msg}`);
 
+/** A short answer, as one piece of text. */
+export function textBuilt(text: string, count: number, contentType: string): Built {
+  return {
+    contentType,
+    body: (tick) => {
+      tick(count);
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+      });
+    },
+  };
+}
+
 // ---------- Invalidation ----------
 
 // Live lists and the guide are one group, films and series another: a change to one group does not discard a
 // film list that takes a minute to build.
 const GROUPS = ["live", "vod"];
-const groupOf = (endpoint: string) => (/^(vod|series)-/.test(endpoint) ? "vod" : "live");
+const groupOf = (endpoint: string) => (/^(vod-|series)/.test(endpoint) ? "vod" : "live");
 const groupsFor = (only?: string[]) => (only ? [...new Set(only.map(groupOf))] : GROUPS);
 
 /** A counter that moves on every invalidation: a build that started before a change must not be saved. */
@@ -104,10 +120,10 @@ function gen(sourceId: string, endpoint: string) {
 // `hard` keeps a change hard inside a provider sync (it hides channels an admin chose to hide).
 /** The saved lists a change can touch: channel lists and the guide, or films and series. */
 export const LIVE_LISTS = ["live-categories", "live-streams", "xmltv"];
-export const VOD_LISTS = ["vod-categories", "series-categories", "vod-streams", "series-streams"];
+export const VOD_LISTS = ["vod-categories", "vod-streams", "series"];
 
 /** Lists that take a minute to build: after a sync they are rebuilt in the background while the saved one is sent. */
-const SLOW_LISTS = ["vod-streams", "series-streams"];
+const SLOW_LISTS = ["vod-streams", "series"];
 
 export type Invalidation = { loginId?: string; data?: boolean; only?: string[]; hard?: boolean };
 

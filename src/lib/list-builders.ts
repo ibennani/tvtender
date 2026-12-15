@@ -4,10 +4,10 @@ import { db } from "./db";
 import { xmltvBuilt, guideId, playerChannelName } from "./epg/serve";
 import { playerLogo } from "./logos";
 import { OUTPUT_SELECT, listedChannels, listedGroups, type OutputChannel } from "./channel-list";
+import { textBuilt, type Built } from "./list-cache";
 import { playerChannelWhere, visibleChannelWhere, type PlayerContext } from "./player";
 import { tvIdOverrides } from "./tv-ids";
-import { vodCategoryJson, vodListBuilt } from "./vod";
-import type { Built } from "./list-cache";
+import { vodCategoryBuilt, vodListBuilt } from "./vod";
 
 const PAGE = 2000;
 
@@ -29,42 +29,17 @@ export async function buildList(ctx: PlayerContext, endpoint: string, params: Pa
       return liveCategories(ctx);
     case "live-streams":
       return liveStreams(ctx, params.category ?? null);
-    // Films & series: the lists come from the provider as they are built (see lib/vod.ts).
-    case "vod-categories": {
-      const rows = await vodCategoryJson(ctx, "FILM");
-      return oneChunk(JSON.stringify(rows), rows.length, "application/json");
-    }
-    case "series-categories": {
-      const rows = await vodCategoryJson(ctx, "SERIES");
-      return oneChunk(JSON.stringify(rows), rows.length, "application/json");
-    }
+    case "xmltv":
+      return xmltvBuilt(ctx.source.id, ctx.source.preferFreeLogos, playerChannelWhere(ctx));
+    case "vod-categories":
+      return vodCategoryBuilt(ctx, params.kind === "SERIES" ? "SERIES" : "FILM");
     case "vod-streams":
       return vodListBuilt(ctx, "FILM", "get_vod_streams", params.category ?? null);
-    case "series-streams":
+    case "series":
       return vodListBuilt(ctx, "SERIES", "get_series", params.category ?? null);
-    case "xmltv": {
-      const xml = await xmltvBuilt(ctx.source.id, ctx.source.preferFreeLogos, playerChannelWhere(ctx));
-      return xml;
-    }
     default:
       throw new Error(`unknown player list: ${endpoint}`);
   }
-}
-
-/** A short answer, sent as one chunk. */
-function oneChunk(text: string, count: number, contentType: string, enc = new TextEncoder()): Built {
-  return {
-    contentType,
-    body: (tick) => {
-      tick(count);
-      return new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(enc.encode(text));
-          controller.close();
-        },
-      });
-    },
-  };
 }
 
 async function liveCategories(ctx: PlayerContext): Promise<Built> {
@@ -79,7 +54,7 @@ async function liveCategories(ctx: PlayerContext): Promise<Built> {
     });
     rows = cats.map((c) => ({ category_id: c.extId, category_name: c.name, parent_id: 0 }));
   }
-  return oneChunk(JSON.stringify(rows), rows.length, "application/json");
+  return textBuilt(JSON.stringify(rows), rows.length, "application/json");
 }
 
 function streamJson(ctx: PlayerContext, c: OutputChannel, num: number, cat: string, now: Date, ids: Map<string, number>) {
@@ -107,7 +82,7 @@ async function listedStreams(ctx: PlayerContext, categoryId: string | null): Pro
   const list = (await listedChannels(ctx.login.id, ctx.source.id)).filter((l) => !categoryId || l.groupId === categoryId);
   const ids = await tvIdOverrides(ctx.login.id, ctx.source.id);
   const text = `[${list.map((l) => streamJson(ctx, l.channel, l.number, l.groupId, now, ids)).join(",")}]`;
-  return oneChunk(text, list.length, "application/json; charset=utf-8");
+  return textBuilt(text, list.length, "application/json; charset=utf-8");
 }
 
 /** Streams the (possibly 50k+) channel list as a JSON array, 2000 rows per query. */

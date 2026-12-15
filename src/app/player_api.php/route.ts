@@ -24,12 +24,6 @@ async function readParams(req: Request): Promise<URLSearchParams> {
   return params;
 }
 
-/** The category a list was asked for: part of what a saved list is saved under. */
-function categoryParam(params: URLSearchParams): Record<string, string> {
-  const category = params.get("category_id");
-  return category === null ? {} : { category };
-}
-
 function json(data: unknown) {
   return Response.json(data, noStore());
 }
@@ -104,6 +98,12 @@ async function channelEpg(ctx: PlayerContext, params: URLSearchParams) {
   }
 }
 
+/** The category a list is asked for, if the TV asked for one (part of the saved answer's key). */
+function optionalCategory(params: URLSearchParams): Record<string, string> {
+  const category = params.get("category_id");
+  return category === null ? {} : { category };
+}
+
 async function handle(req: Request) {
   const params = await readParams(req);
   const password = params.get("password");
@@ -118,20 +118,20 @@ async function handle(req: Request) {
       return serveList(req, ctx, "live-categories");
     case "get_live_streams": {
       recordDownload(req, ctx.login.id, "LIST");
-      return serveList(req, ctx, "live-streams", categoryParam(params));
+      return serveList(req, ctx, "live-streams", optionalCategory(params));
     }
     case "get_short_epg":
     case "get_simple_data_table":
       return channelEpg(ctx, params);
-    // Films & series: empty unless the playlist and this TV both have them on (see lib/vod.ts).
+    // Films & series: empty unless the playlist and this TV both have them on (see lib/vod.ts). Saved like the live lists.
     case "get_vod_categories":
-      return serveList(req, ctx, "vod-categories");
+      return serveList(req, ctx, "vod-categories", { kind: "FILM" });
     case "get_series_categories":
-      return serveList(req, ctx, "series-categories");
+      return serveList(req, ctx, "vod-categories", { kind: "SERIES" });
     case "get_vod_streams":
-      return serveList(req, ctx, "vod-streams", categoryParam(params));
+      return serveList(req, ctx, "vod-streams", optionalCategory(params));
     case "get_series":
-      return serveList(req, ctx, "series-streams", categoryParam(params));
+      return serveList(req, ctx, "series", optionalCategory(params));
     case "get_vod_info":
       return json(await vodInfoJson(ctx, "FILM", params.get("vod_id") ?? ""));
     case "get_series_info":

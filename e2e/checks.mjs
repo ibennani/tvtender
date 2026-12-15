@@ -1036,14 +1036,15 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   await step("Saved player lists: ETag, 304, and the same answer every time (saved or built)", async () => {
     const q = `username=${living.username}&password=${living.password}`;
     const url = `${B}/player_api.php?${q}&action=get_live_streams`;
+    // The first request after a change is built as it streams (no ETag yet); the next one comes from the saved copy.
     const first = await fetch(url, { headers: { "accept-encoding": "gzip" } });
     expect(first.status === 200, `get_live_streams ${first.status}`);
     expect(first.headers.get("content-type") === "application/json; charset=utf-8", `content-type ${first.headers.get("content-type")}`);
     expect(!/no-store/.test(first.headers.get("cache-control") ?? ""), "saved answer sent as no-store");
-    const etag = first.headers.get("etag");
-    expect(etag, "no ETag");
     const firstText = await first.text();
     const saved = await fetch(url, { headers: { "accept-encoding": "identity" } });
+    const etag = saved.headers.get("etag");
+    expect(etag, "no ETag on the saved answer");
     const savedText = await saved.text();
     expect(firstText === savedText, "the built and the saved answer differ");
     expect(JSON.parse(savedText).length === 7, "expected 7 channels from the saved answer");

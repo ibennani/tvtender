@@ -1,10 +1,10 @@
 // Category (live group) visibility shared by the admin pages and the MCP tools. See player-actions for
 // the web side; "Don't import" removes the channels now, "show" starts a sync to bring them back.
+import { LIVE_LISTS, invalidateLists } from "../list-cache";
 import { audit } from "../audit";
 import { categoryGroup } from "../categories";
 import { db } from "../db";
 import { requestGuideRefresh } from "../epg/refresh";
-import { LIVE_LISTS, invalidateLists } from "../list-cache";
 import { isSyncRunning, startChannelSync } from "../sync";
 import type { Via } from "./players";
 
