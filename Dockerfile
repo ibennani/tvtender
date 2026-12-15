@@ -37,6 +37,11 @@ ENV APP_VERSION=$APP_VERSION
 COPY --chown=node:node scripts ./scripts
 COPY --chown=node:node docker-entrypoint.sh ./
 
+# Saved player lists (src/lib/list-cache.ts). The directory is made here, owned by the app's user, so a volume
+# mounted on it starts out writable.
+RUN mkdir -p /cache && chown node:node /cache
+ENV LIST_CACHE_DIR=/cache
+
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
