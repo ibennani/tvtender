@@ -1,18 +1,14 @@
 // Xtream Codes compatible API, filtered to what the admin made visible for this login's source.
-import { db } from "@/lib/db";
-import { guideId, playerChannelName, shortEpg } from "@/lib/epg/serve";
-import { playerLogo } from "@/lib/logos";
+import { shortEpg } from "@/lib/epg/serve";
 import { recordDownload } from "@/lib/activity";
-import { OUTPUT_SELECT, listedChannels, listedGroups, type OutputChannel } from "@/lib/channel-list";
-import { authenticatePlayer, loginBlockedResponse, noStore, playerChannelWhere, publicUrl, visibleChannelWhere, type PlayerContext } from "@/lib/player";
+import { serveList } from "@/lib/list-cache";
+import { authenticatePlayer, loginBlockedResponse, noStore, playerChannelWhere, publicUrl, type PlayerContext } from "@/lib/player";
 import { providerApiJson } from "@/lib/xtream";
-import { channelForTvId, tvIdOverrides } from "@/lib/tv-ids";
+import { channelForTvId } from "@/lib/tv-ids";
 import { streamsInUse } from "@/lib/streams";
-import { vodCategoryJson, vodInfoJson, vodListResponse } from "@/lib/vod";
+import { vodInfoJson } from "@/lib/vod";
 
 export const dynamic = "force-dynamic";
-
-const PAGE = 2000;
 
 async function readParams(req: Request): Promise<URLSearchParams> {
   const params = new URL(req.url).searchParams;
@@ -26,6 +22,12 @@ async function readParams(req: Request): Promise<URLSearchParams> {
     }
   }
   return params;
+}
+
+/** The category a list was asked for: part of what a saved list is saved under. */
+function categoryParam(params: URLSearchParams): Record<string, string> {
+  const category = params.get("category_id");
+  return category === null ? {} : { category };
 }
 
 function json(data: unknown) {
@@ -63,92 +65,6 @@ function accountInfo(req: Request, ctx: PlayerContext, password: string) {
       process: true,
     },
   };
-}
-
-async function liveCategories(ctx: PlayerContext) {
-  if (ctx.login.customList) {
-    return listedGroups(await listedChannels(ctx.login.id, ctx.source.id)).map((g) => ({ category_id: g.id, category_name: g.name, parent_id: 0 }));
-  }
-  const cats = await db.category.findMany({
-    where: { sourceId: ctx.source.id, hidden: false, channels: { some: { hidden: false } } },
-    orderBy: { sortOrder: "asc" },
-    select: { extId: true, name: true },
-  });
-  return cats.map((c) => ({ category_id: c.extId, category_name: c.name, parent_id: 0 }));
-}
-
-function streamJson(ctx: PlayerContext, c: OutputChannel, num: number, cat: string, now: Date, ids: Map<string, number>) {
-  return JSON.stringify({
-    num,
-    name: playerChannelName(c, now),
-    stream_type: "live",
-    stream_id: ids.get(c.id) ?? c.hubId, // this TV's id for the channel (see tv-ids.ts)
-    stream_icon: playerLogo(c, ctx.source.preferFreeLogos) ?? "",
-    epg_channel_id: guideId(c),
-    added: "0",
-    is_adult: 0,
-    category_id: cat,
-    category_ids: cat && /^\d+$/.test(cat) ? [Number(cat)] : [],
-    custom_sid: "",
-    tv_archive: c.tvArchive ? 1 : 0,
-    direct_source: "",
-    tv_archive_duration: c.tvArchiveDays ?? 0,
-  });
-}
-
-/** A player's own list: at most a few hundred channels, numbered by their place in the list. */
-async function listedStreams(ctx: PlayerContext, categoryId: string | null) {
-  const now = new Date();
-  const list = (await listedChannels(ctx.login.id, ctx.source.id)).filter((l) => !categoryId || l.groupId === categoryId);
-  const ids = await tvIdOverrides(ctx.login.id, ctx.source.id);
-  const body = `[${list.map((l) => streamJson(ctx, l.channel, l.number, l.groupId, now, ids)).join(",")}]`;
-  return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
-}
-
-/** Streams the (possibly 50k+) channel list as a JSON array, 2000 rows per query. */
-function liveStreams(ctx: PlayerContext, categoryExtId: string | null) {
-  if (ctx.login.customList) return listedStreams(ctx, categoryExtId);
-  const where = {
-    ...visibleChannelWhere(ctx.source.id),
-    ...(categoryExtId ? { category: { is: { extId: categoryExtId, hidden: false } } } : {}),
-  };
-  const enc = new TextEncoder();
-  let cursor: string | undefined;
-  let index = 0;
-  let first = true;
-  let done = false;
-
-  let ids: Map<string, number> | undefined;
-  const now = new Date(); // event names are read relative to one moment per list
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (done) return;
-      ids ??= await tvIdOverrides(ctx.login.id, ctx.source.id);
-      if (first) controller.enqueue(enc.encode("["));
-      const rows = await db.channel.findMany({
-        where,
-        orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-        take: PAGE,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        select: OUTPUT_SELECT,
-      });
-      const parts: string[] = [];
-      for (const c of rows) {
-        index++;
-        parts.push(streamJson(ctx, c, c.number ?? index, c.category?.extId ?? "", now, ids));
-      }
-      if (parts.length) controller.enqueue(enc.encode((first ? "" : ",") + parts.join(",")));
-      first = false;
-      if (rows.length < PAGE) {
-        controller.enqueue(enc.encode("]"));
-        controller.close();
-        done = true;
-      } else {
-        cursor = rows[rows.length - 1].id;
-      }
-    },
-  });
-  return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
 }
 
 /**
@@ -199,22 +115,23 @@ async function handle(req: Request) {
     case "":
       return json(accountInfo(req, ctx, password!));
     case "get_live_categories":
-      return json(await liveCategories(ctx));
-    case "get_live_streams":
+      return serveList(req, ctx, "live-categories");
+    case "get_live_streams": {
       recordDownload(req, ctx.login.id, "LIST");
-      return liveStreams(ctx, params.get("category_id"));
+      return serveList(req, ctx, "live-streams", categoryParam(params));
+    }
     case "get_short_epg":
     case "get_simple_data_table":
       return channelEpg(ctx, params);
     // Films & series: empty unless the playlist and this TV both have them on (see lib/vod.ts).
     case "get_vod_categories":
-      return json(await vodCategoryJson(ctx, "FILM"));
+      return serveList(req, ctx, "vod-categories");
     case "get_series_categories":
-      return json(await vodCategoryJson(ctx, "SERIES"));
+      return serveList(req, ctx, "series-categories");
     case "get_vod_streams":
-      return vodListResponse(ctx, "FILM", "get_vod_streams", params.get("category_id"));
+      return serveList(req, ctx, "vod-streams", categoryParam(params));
     case "get_series":
-      return vodListResponse(ctx, "SERIES", "get_series", params.get("category_id"));
+      return serveList(req, ctx, "series-streams", categoryParam(params));
     case "get_vod_info":
       return json(await vodInfoJson(ctx, "FILM", params.get("vod_id") ?? ""));
     case "get_series_info":

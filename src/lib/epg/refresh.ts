@@ -3,6 +3,7 @@
 //
 // Feeds: each source's own list (the provider's xmltv.php plus any URLs added on its page) and
 // shared feeds (sourceId null) used by every source. Earlier feeds win when several match.
+import { asSync, invalidateAllLists } from "../list-cache";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -208,7 +209,10 @@ async function storeProgrammes(feedId: string, path: string, wanted: Set<string>
 }
 
 /** Full refresh of every feed and every source. Concurrent calls queue one re-run. */
-export async function refreshGuides(): Promise<void> {
+/** A guide refresh: list changes made while it runs are data changes for the saved player lists. */
+export const refreshGuides = (): Promise<void> => asSync(refreshGuidesNow);
+
+async function refreshGuidesNow(): Promise<void> {
   if (G.running) {
     G.rerun = true;
     return;
@@ -342,6 +346,8 @@ export async function refreshGuides(): Promise<void> {
     console.error("[guide] refresh failed:", err);
   } finally {
     clearInterval(sampler);
+    // Guide matches, programmes (old ones are dropped every run) and logos: the channel lists and the XMLTV guide.
+    invalidateAllLists({ data: true, only: ["xmltv", "live-streams"] });
     await rm(dir, { recursive: true, force: true }).catch(() => {});
     G.running = false;
     G.progress = "";

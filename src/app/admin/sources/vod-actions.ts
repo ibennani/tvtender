@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { VOD_LISTS, invalidateLists } from "@/lib/list-cache";
 import { setPlayerVod as setPlayerVodOp, setSourceVod, setVodCategoriesHidden as setVodCategoriesHiddenOp } from "@/lib/ops/vod";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -41,6 +42,7 @@ export async function toggleVodCategory(formData: FormData) {
   const id = str(formData, "id");
   const cat = await db.vodCategory.findUniqueOrThrow({ where: { id } });
   await db.vodCategory.update({ where: { id }, data: { hidden: !cat.hidden } });
+  invalidateLists(cat.sourceId, { only: VOD_LISTS });
   revalidatePath(`/admin/sources/${cat.sourceId}/vod`);
 }
 

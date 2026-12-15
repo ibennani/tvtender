@@ -2,6 +2,7 @@
 // these channels, in this order, numbered 1, 2, 3…, with the list's headings as its categories.
 // Entries keep the channel's name, so they survive the provider dropping a channel (shown as
 // missing until it comes back) and a move to another playlist (matched again by name).
+import { invalidateLists } from "./list-cache";
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { channelCountry, keyOf, splitPrefix, words } from "./epg/match";
@@ -148,6 +149,7 @@ export async function relinkLists(sourceId: string, loginIds?: string[]) {
   }
   // Left pointing at the old playlist they'd still play from it; clear them so they show as missing.
   if (unlink.length) await db.playerChannel.updateMany({ where: { id: { in: unlink }, channelId: { not: null } }, data: { channelId: null } });
+  invalidateLists(sourceId);
   return { linked, missing: unlink.length };
 }
 

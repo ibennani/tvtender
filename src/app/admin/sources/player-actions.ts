@@ -8,6 +8,7 @@ import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { LIVE_LISTS, invalidateLists } from "@/lib/list-cache";
 import { applyBulkCategories, setNewCategorySettings, showCategories, skipCategories, type NewLiveMode, type NewVodMode } from "@/lib/ops/categories";
 import { categoryGroup } from "@/lib/categories";
 import { createPlayer, revokePlayer } from "@/lib/ops/players";
@@ -48,6 +49,7 @@ export async function deletePlayerLogin(formData: FormData) {
   const admin = await requireAdmin();
   const id = str(formData, "id");
   const login = await db.playerLogin.delete({ where: { id } });
+  invalidateLists(login.sourceId, { loginId: id });
   await audit(admin.userId, "player_login.delete", id);
   revalidatePath(`/admin/sources/${login.sourceId}`);
 }
@@ -89,6 +91,9 @@ export async function movePlayerLogin(formData: FormData) {
     } else {
       await db.playerLogin.update({ where: { id }, data: { sourceId: target.id } });
     }
+    // The TV now gets the new playlist's lists: the saved ones for its login are the old playlist's.
+    invalidateLists(login.sourceId, { loginId: id });
+    invalidateLists(target.id, { loginId: id });
     await audit(admin.userId, "player_login.move", id, { name: login.name, from: login.sourceId, to: target.id });
     // The admin's fixes on the old playlist come along (fills blanks only; never fails the move).
     fixes = carriedParam(await carryFixes(login.sourceId, target.id).catch((err) => (console.error("[fixes]", err), null)));
@@ -164,6 +169,7 @@ export async function applyCategoryGroups(formData: FormData) {
   }
   await showCategories(sourceId, toShow);
   await db.category.updateMany({ where: { id: { in: toHide } }, data: { hidden: true } });
+  invalidateLists(sourceId, { only: LIVE_LISTS });
   await audit(admin.userId, "categories.groups", sourceId, { show: [...show], shown: toShow.length, hidden: toHide.length });
   await requestGuideRefresh(sourceId);
   redirect(`/admin/sources/${sourceId}/categories?ok=${toShow.length + toHide.length}`);
@@ -174,7 +180,10 @@ export async function toggleCategory(formData: FormData) {
   const id = str(formData, "id");
   const cat = await db.category.findUniqueOrThrow({ where: { id } });
   if (cat.hidden) await showCategories(cat.sourceId, [id]);
-  else await db.category.update({ where: { id }, data: { hidden: true } });
+  else {
+    await db.category.update({ where: { id }, data: { hidden: true } });
+    invalidateLists(cat.sourceId, { only: LIVE_LISTS });
+  }
   await requestGuideRefresh(cat.sourceId);
   revalidatePath(`/admin/sources/${cat.sourceId}/categories`);
 }

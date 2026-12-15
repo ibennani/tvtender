@@ -88,6 +88,8 @@ const xmltvTime = (h) => new Date(Date.now() + h * 3600e3).toISOString().replace
 // Guide ids left out of the next downloads (GET /__drop?ch=CNN.us), like a feed that skips a channel.
 const dropped = new Set();
 let slowGuideMs = 0;
+// Only this many channels in get_live_streams (GET /__short?n=2), like a provider that answers with a cut-off list. 0 = all.
+let shortList = 0;
 // Streams in use the account check reports (GET /__active?n=2), for the streams-in-use checks.
 let activeCons = 0;
 // Films & series fail (GET /__fail?on=1): the provider answers 500 with its address echoed in the body, like a PHP
@@ -139,7 +141,7 @@ export function startProvider(port) {
         return res.end(`provider error for ${u.href}`);
       }
       if (action === "get_live_categories") return res.end(JSON.stringify(cats));
-      if (action === "get_live_streams") return res.end(JSON.stringify(user === "carol" ? carolChans : chans));
+      if (action === "get_live_streams") return res.end(JSON.stringify(shortList ? chans.slice(0, shortList) : user === "carol" ? carolChans : chans));
       if (action === "get_vod_categories") return res.end(JSON.stringify(vodCats));
       if (action === "get_series_categories") return res.end(JSON.stringify(seriesCats));
       if (action === "get_vod_streams") {
@@ -206,6 +208,10 @@ export function startProvider(port) {
     }
     if (u.pathname === "/__active") {
       activeCons = Number(u.searchParams.get("n") ?? 0);
+      return res.end("ok");
+    }
+    if (u.pathname === "/__short") {
+      shortList = Number(u.searchParams.get("n") ?? 0);
       return res.end("ok");
     }
     if (u.pathname === "/__slowguide") {

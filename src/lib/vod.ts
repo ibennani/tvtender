@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { VodKind } from "@prisma/client";
 import { db } from "./db";
-import { noStore, type PlayerContext } from "./player";
+import type { PlayerContext } from "./player";
+import { VOD_LISTS, invalidateLists, type Built } from "./list-cache";
 import { downloadProviderList, getCategories, listItems, providerApiJson, safeProviderError, type SourceWithUrls } from "./xtream";
 
 /** Provider action that lists each kind's categories. */
@@ -63,6 +64,8 @@ export async function syncVodCategories(sourceId: string, source: SourceWithUrls
     }
     result.kinds.push(kind);
   }
+  // Names and order of the categories a TV is shown (the lists of titles follow the provider's own refresh).
+  invalidateLists(sourceId, { data: true, only: ["vod-categories", "series-categories"] });
   return result;
 }
 
@@ -70,6 +73,7 @@ export async function syncVodCategories(sourceId: string, source: SourceWithUrls
 export async function removeStaleVodCategories(sourceId: string, kinds: VodKind[], startedAt: Date) {
   if (!kinds.length) return 0;
   const removed = await db.vodCategory.deleteMany({ where: { sourceId, kind: { in: kinds }, lastSeenAt: { lt: startedAt } } });
+  if (removed.count) invalidateLists(sourceId, { data: true, only: VOD_LISTS });
   return removed.count;
 }
 
@@ -105,15 +109,16 @@ const PER_CATEGORY_MAX = 10;
 /**
  * The items of each provider request in turn. Each list is downloaded to a file in `dir` and read item by item,
  * and the file is deleted once read. A request that fails is logged and skipped, so one bad category doesn't
- * empty the others.
+ * empty the others; `failed.any` then says the answer is not whole (it is sent but not saved, see list-cache.ts).
  */
-async function* providerItems(source: SourceWithUrls, requests: Record<string, string>[], dir: string) {
+async function* providerItems(source: SourceWithUrls, requests: Record<string, string>[], dir: string, failed: { any: boolean }) {
   for (const [n, params] of requests.entries()) {
     const path = join(dir, `list-${n}.json`);
     try {
       await downloadProviderList(source, params, path);
     } catch (err) {
       console.error("[vod]", params.action, safeProviderError(err, source));
+      failed.any = true;
       continue;
     }
     try {
@@ -128,10 +133,22 @@ async function* providerItems(source: SourceWithUrls, requests: Record<string, s
  * A films or series list (get_vod_streams / get_series) for one shown category, for each shown category when
  * there are only a few, or for all of them otherwise. Each provider list is read item by item and written out
  * with only the items in shown categories, so memory stays flat on a list of 100k+ titles. A provider that
- * can't be reached gives an empty list, as before.
+ * can't be reached gives an empty list, as before (and that answer is not saved).
+ * Built for the saved lists (list-cache.ts): the body is read when the list is built, so the provider is asked then.
  */
-export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action: string, categoryId: string | null): Promise<Response> {
-  const json = (body: string) => new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
+export async function vodListBuilt(ctx: PlayerContext, kind: VodKind, action: string, categoryId: string | null): Promise<Built> {
+  const contentType = "application/json; charset=utf-8";
+  const json = (text: string): Built => ({
+    contentType,
+    body: (tick) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          tick(0);
+          controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+      }),
+  });
   if (!vodOn(ctx)) return json("[]");
   const allowed = new Set((await shownCategories(ctx.source.id, kind)).map((c) => c.extId));
   // Nothing shown (the usual state: categories start hidden) means no list to read, so the provider isn't asked
@@ -147,27 +164,46 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
       : allowed.size <= PER_CATEGORY_MAX
         ? [...allowed].map((category_id) => ({ action, category_id }))
         : [{ action }];
-  const dir = await mkdtemp(join(tmpdir(), "vod-"));
-  const cleanup = async (items?: AsyncGenerator<unknown>) => {
-    await items?.return(undefined).catch(() => {});
-    await rm(dir, { recursive: true, force: true });
+  const failed = { any: false };
+  return {
+    contentType,
+    incomplete: () => failed.any,
+    body: (tick) => filmStream(ctx, kind, requests, allowed, failed, tick),
   };
+}
 
-  const items = providerItems(ctx.source, requests, dir);
+/** The body of a films or series list: the provider requests are made as it is read, one batch of items at a time. */
+function filmStream(
+  ctx: PlayerContext,
+  kind: VodKind,
+  requests: Record<string, string>[],
+  allowed: Set<string>,
+  failed: { any: boolean },
+  tick: (n: number) => void,
+) {
   const enc = new TextEncoder();
+  let dir: string | undefined;
+  let items: AsyncGenerator<Record<string, unknown>> | undefined;
+  const cleanup = async () => {
+    await items?.return(undefined).catch(() => {});
+    if (dir) await rm(dir, { recursive: true, force: true });
+  };
   let opened = false;
   let written = 0;
   let finished = false;
-  const body = new ReadableStream<Uint8Array>({
+  return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
+        dir ??= await mkdtemp(join(tmpdir(), "vod-"));
+        items ??= providerItems(ctx.source, requests, dir, failed);
         if (!opened) {
           controller.enqueue(enc.encode("["));
           opened = true;
         }
         let batch = "";
         const films: StoredFilm[] = [];
-        for (let n = 0; n < 500 && !finished; ) {
+        let n = 0;
+        for (; n < 500 && !finished; ) {
           const next = await items.next();
           if (next.done) {
             finished = true;
@@ -183,6 +219,7 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
           n++;
         }
         await storeFilms(ctx.source.id, films);
+        tick(n);
         if (batch) controller.enqueue(enc.encode(batch));
         if (finished) {
           controller.enqueue(enc.encode("]"));
@@ -191,15 +228,14 @@ export async function vodListResponse(ctx: PlayerContext, kind: VodKind, action:
         }
       } catch (err) {
         // A parse error partway through: the parser and the file read must be closed too, not just the directory.
-        await cleanup(items);
+        await cleanup();
         controller.error(err);
       }
     },
     async cancel() {
-      await cleanup(items);
+      await cleanup();
     },
   });
-  return new Response(body, noStore({ headers: { "Content-Type": "application/json; charset=utf-8" } }));
 }
 
 // What a play is checked against: a film's category and label come from the film table, written when the film is

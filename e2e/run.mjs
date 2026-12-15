@@ -37,6 +37,7 @@ const env = {
   NODE_ENV: "production",
   TURNSTILE_SITE_KEY: "",
   TURNSTILE_SECRET_KEY: "",
+  LIST_CACHE_DIR: join(tmp, "list-cache"), // saved player lists live in the run's own folder, removed with it
 };
 
 function run(cmd, args, opts = {}) {
@@ -76,7 +77,7 @@ try {
     databaseDir: join(tmp, "pg"),
     user: "postgres",
     // Postgres refuses to run as root: when the runner is root (containers), create and run as a postgres system user.
-    createPostgresUser: true,
+    createPostgresUser: process.getuid?.() === 0,
     password: "pw",
     port: pgPort,
     persistent: false,
@@ -144,6 +145,7 @@ ${boot}`);
     setupCode,
     admin: ADMIN,
     applier,
+    cacheDir: join(tmp, "list-cache"),
   });
 
   console.log("");

@@ -4,6 +4,7 @@
 // ones (by name, the same way fixes and custom lists are carried) keep the old ids for that TV only.
 // Other TVs on either playlist are untouched. Only ids that differ from the hubId are stored
 // (TvChannelId); a pair that isn't clear is left out rather than risk a favourite opening the wrong channel.
+import { invalidateLists } from "./list-cache";
 import { Prisma } from "@prisma/client";
 import { matchKeys } from "./channel-list";
 import { db } from "./db";
@@ -78,6 +79,7 @@ export async function keepTvIds(loginId: string, sourceId: string, snap: Entry[]
       db.tvChannelId.deleteMany({ where: { loginId } }),
       db.playerLogin.update({ where: { id: loginId }, data: { pendingTvIds: Prisma.DbNull } }),
     ]);
+    invalidateLists(sourceId, { loginId });
     return null;
   }
   const loading = isSyncRunning(sourceId) || (await db.channel.count({ where: { sourceId } })) === 0;
@@ -86,6 +88,7 @@ export async function keepTvIds(loginId: string, sourceId: string, snap: Entry[]
       db.tvChannelId.deleteMany({ where: { loginId } }),
       db.playerLogin.update({ where: { id: loginId }, data: { pendingTvIds: snap as unknown as Prisma.InputJsonValue } }),
     ]);
+    invalidateLists(sourceId, { loginId });
     return "pending";
   }
   return apply(loginId, sourceId, snap);
@@ -147,6 +150,7 @@ async function apply(loginId: string, sourceId: string, snap: Entry[]): Promise<
     for (let i = 0; i < rows.length; i += BATCH) await tx.tvChannelId.createMany({ data: rows.slice(i, i + BATCH) });
     await tx.playerLogin.update({ where: { id: loginId }, data: { pendingTvIds: Prisma.DbNull } });
   }, { timeout: 60_000 });
+  invalidateLists(sourceId, { loginId });
   return { kept: pairs.size, total: snap.length };
 }
 
@@ -166,6 +170,7 @@ async function resolveClashes(loginId: string, sourceId: string) {
     return { loginId, channelId: c.id, tvId };
   });
   await db.tvChannelId.createMany({ data: rows, skipDuplicates: true });
+  invalidateLists(sourceId, { loginId });
 }
 
 function freeId(taken: Set<number>, hubs: Set<number>): number {
