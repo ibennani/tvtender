@@ -1498,7 +1498,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
       await sync((n) => n === 2);
       // The playlist now has 2 channels. The TV still gets the stored 7 while the new answer is turned down.
       const during = await rawGet(url);
-      expect(JSON.parse(during.body.toString()).length === 7 && during.headers["x-list-cache"] === "stale", `the stored answer was replaced by a cut-off one (${during.headers["x-list-cache"]})`);
+      expect(JSON.parse(during.body.toString()).length === 7 && /^(hit|stale)$/.test(during.headers["x-list-cache"]), `the stored answer was replaced by a cut-off one (${during.headers["x-list-cache"]})`);
       await until(() => /\[list-cache\] kept the saved live-streams/.test(appLog()), "no note about keeping the earlier list", 30_000);
       const later = await rawGet(url);
       expect(JSON.parse(later.body.toString()).length === 7 && later.headers["x-list-cache"] === "hit", `later: ${later.headers["x-list-cache"]}`);

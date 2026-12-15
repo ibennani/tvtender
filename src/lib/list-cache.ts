@@ -53,11 +53,15 @@ type Meta = {
 };
 
 /** Built answer: what the builders return. `tick` counts items (channels, programmes, rows) as they are written. */
-export type Built = { contentType: string; body: (tick: (n: number) => void) => ReadableStream<Uint8Array> };
+/**
+ * What a builder returns. `incomplete` (optional) is asked once the body has been read: true when part of the answer
+ * could not be had (a provider request failed and was skipped), so the answer is sent but not saved.
+ */
+export type Built = { contentType: string; body: (tick: (n: number) => void) => ReadableStream<Uint8Array>; incomplete?: () => boolean };
 
 type State = {
   seq: number;
-  all: number;
+  all: Record<string, number>;
   gens: Map<string, number>;
   inflight: Map<string, Promise<void>>;
   queued: Set<string>;
@@ -68,7 +72,7 @@ type State = {
 const G = globalThis as typeof globalThis & { __tvtListCache?: State };
 const state: State = (G.__tvtListCache ??= {
   seq: 0,
-  all: 0,
+  all: {},
   gens: new Map(),
   inflight: new Map(),
   queued: new Set(),
@@ -80,17 +84,31 @@ const log = (msg: string) => console.warn(`[list-cache] ${msg}`);
 
 // ---------- Invalidation ----------
 
+// Live lists and the guide are one group, films and series another: a change to one group does not discard a
+// film list that takes a minute to build.
+const GROUPS = ["live", "vod"];
+const groupOf = (endpoint: string) => (/^(vod|series)-/.test(endpoint) ? "vod" : "live");
+const groupsFor = (only?: string[]) => (only ? [...new Set(only.map(groupOf))] : GROUPS);
+
 /** A counter that moves on every invalidation: a build that started before a change must not be saved. */
-function gen(sourceId: string) {
-  return Math.max(state.all, state.gens.get(sourceId) ?? 0);
+function gen(sourceId: string, endpoint: string) {
+  const g = groupOf(endpoint);
+  return Math.max(state.all[g] ?? 0, state.gens.get(`${sourceId}|${g}`) ?? 0);
 }
 
 /**
  * Something that changes what a source's lists say. `loginId` limits it to one player login. `data` means a
- * provider sync or guide refresh: saved answers are kept as the baseline for the 80 % check and rebuilt in the
- * background (they are served meanwhile). Without it (admin changes) the saved answers are deleted: hidden means hidden.
+ * provider sync or guide refresh: saved answers are kept as the baseline for the 80 % check and rebuilt before the
+ * next answer (films and series: in the background, the saved one is sent meanwhile). Without it (admin changes) the saved answers are deleted: hidden means hidden.
  */
 // `hard` keeps a change hard inside a provider sync (it hides channels an admin chose to hide).
+/** The saved lists a change can touch: channel lists and the guide, or films and series. */
+export const LIVE_LISTS = ["live-categories", "live-streams", "xmltv"];
+export const VOD_LISTS = ["vod-categories", "series-categories", "vod-streams", "series-streams"];
+
+/** Lists that take a minute to build: after a sync they are rebuilt in the background while the saved one is sent. */
+const SLOW_LISTS = ["vod-streams", "series-streams"];
+
 export type Invalidation = { loginId?: string; data?: boolean; only?: string[]; hard?: boolean };
 
 // Set by asSync(): the rest of a provider sync or guide refresh runs inside it. Shared like the rest of the state.
@@ -105,8 +123,9 @@ const inSync = (G2.__tvtListCacheSync ??= new AsyncLocalStorage<true>());
 export const asSync = <T>(fn: () => Promise<T>) => inSync.run(true, fn);
 
 export function invalidateLists(sourceId: string, opts: Invalidation = {}) {
-  if (!opts.data && !opts.hard && inSync.getStore()) opts = { ...opts, data: true };
-  state.gens.set(sourceId, ++state.seq);
+  // A change made inside a provider sync is about the channels; films and series have their own refresh.
+  if (!opts.data && !opts.hard && inSync.getStore()) opts = { ...opts, data: true, only: opts.only ?? LIVE_LISTS };
+  for (const g of groupsFor(opts.only)) state.gens.set(`${sourceId}|${g}`, ++state.seq);
   dropOrStale(opts.loginId ? join(ROOT, sourceId, opts.loginId) : join(ROOT, sourceId), opts);
 }
 
@@ -118,19 +137,23 @@ export function invalidateFeed(sourceId: string | null, opts: Invalidation = {})
 
 /** Every source at once: shared guide feeds and the logo setting. */
 export function invalidateAllLists(opts: Invalidation = {}) {
-  state.all = ++state.seq;
+  for (const g of groupsFor(opts.only)) state.all[g] = ++state.seq;
   dropOrStale(ROOT, opts);
 }
 
 /** Deletes the saved answers in `dir`, or (with `data`) marks them stale, for the endpoints in `only` if given. */
 function dropOrStale(dir: string, opts: Invalidation) {
   if (!existsSync(dir)) return;
-  if (!opts.data) return void rmSync(dir, { recursive: true, force: true });
+  if (!opts.data && !opts.only) return void rmSync(dir, { recursive: true, force: true });
   for (const file of metaFiles(dir)) {
     const meta = readMeta(file);
-    if (!meta || meta.stale) continue;
+    if (!meta) continue;
     if (opts.only && !opts.only.includes(meta.endpoint)) continue;
-    writeMeta(file, { ...meta, stale: true });
+    if (!opts.data) {
+      // An admin change to some lists only: those saved answers go, the others stay.
+      tryUnlink(file);
+      tryUnlink(join(dirname(file), meta.gz));
+    } else if (!meta.stale) writeMeta(file, { ...meta, stale: true });
   }
 }
 
@@ -212,9 +235,10 @@ export async function serveList(req: Request, ctx: PlayerContext, endpoint: stri
   const key = join(dir, name);
   const saved = readEntry(dir, name);
 
-  // A saved answer is always sent. When a sync or guide refresh marked it stale, or it is older than the max age,
-  // a new one is built in the background (one at a time); a film list takes a minute to build, no TV waits for that.
-  if (saved) {
+  // A saved answer is sent at once when it is fresh, when it is only older than the max age, and, for the lists
+  // that take a minute to build (films and series), also when a sync marked it stale: a new one is built in the
+  // background, one at a time. Other lists marked stale by a sync or guide refresh are rebuilt before answering (below).
+  if (saved && (!saved.meta.stale || SLOW_LISTS.includes(endpoint))) {
     const old = saved.meta.stale || Date.now() - saved.meta.createdAt > MAX_AGE_MS;
     if (old) enqueue(key, () => rebuild(ctx, endpoint, params, key, saved.meta));
     return fromFile(req, saved.meta, saved.gzPath, old ? "stale" : "hit");
@@ -235,8 +259,22 @@ export async function serveList(req: Request, ctx: PlayerContext, endpoint: stri
     release();
   };
 
+  // Stale (a provider sync or guide refresh changed it): rebuild before answering, so a TV never sees the old
+  // guide after a refresh. The saved copy is the baseline for the 80 % check and is sent if the rebuild fails.
+  if (saved) {
+    try {
+      await rebuild(ctx, endpoint, params, key, saved.meta);
+    } catch (err) {
+      log(`rebuild of ${endpoint} for source ${ctx.source.id} failed (${(err as Error)?.name ?? "error"}): the saved copy is served`);
+      done();
+      return fromFile(req, saved.meta, saved.gzPath, "stale");
+    }
+    done();
+    return serveList(req, ctx, endpoint, params);
+  }
+
   // Nothing saved: answer as the builder streams, and save the same bytes while the client reads.
-  const gen0 = gen(ctx.source.id);
+  const gen0 = gen(ctx.source.id, endpoint);
   let built: Built;
   try {
     built = await buildFor(ctx, endpoint, params);
@@ -274,7 +312,7 @@ async function buildFor(ctx: PlayerContext, endpoint: string, params: Record<str
   return buildList(ctx, endpoint, params);
 }
 
-type Written = { ok: boolean; items: number; rawBytes: number; etag: string; tmp: string; gzName: string; contentType: string };
+type Written = { ok: boolean; items: number; rawBytes: number; etag: string; tmp: string; gzName: string; contentType: string; incomplete: boolean };
 
 /**
  * Streams a built answer into a gzip file. With `tee`, the client gets the same bytes as the file is written,
@@ -297,10 +335,10 @@ function writeEntry(dir: string, name: string, built: Built, opts: { tee: boolea
   });
   const src = Readable.fromWeb(built.body((n) => (items += n)) as never);
   const finished: Promise<Written> = pipeline(src, tap, createGzip(), createWriteStream(tmp)).then(
-    () => ({ ok: true, items, rawBytes, etag: hash.digest("hex").slice(0, 32), tmp, gzName, contentType: built.contentType }),
+    () => ({ ok: true, items, rawBytes, etag: hash.digest("hex").slice(0, 32), tmp, gzName, contentType: built.contentType, incomplete: built.incomplete?.() ?? false }),
     () => {
       tryUnlink(tmp);
-      return { ok: false, items, rawBytes, etag: "", tmp, gzName, contentType: built.contentType };
+      return { ok: false, items, rawBytes, etag: "", tmp, gzName, contentType: built.contentType, incomplete: true };
     },
   );
   let client: ReadableStream<Uint8Array> | undefined;
@@ -333,11 +371,12 @@ function finish(
     log(baseline ? `kept the saved ${where}: ${why}` : `not saved ${where}: ${why}`);
     return "kept" as const;
   };
-  if (gen(sourceId) !== gen0) {
+  if (gen(sourceId, endpoint) !== gen0) {
     tryUnlink(res.tmp);
     return "discarded";
   }
   if (!res.ok) return keepBaseline("the new build failed");
+  if (res.incomplete) return keepBaseline("part of the answer could not be had");
   if (res.items === 0) return keepBaseline("the new build is empty");
   if (baseline && (res.items < KEEP_RATIO * baseline.items || (baseline.rawBytes > 0 && res.rawBytes < KEEP_RATIO * baseline.rawBytes))) {
     const times = baseline.rejected && baseline.rejected.items === res.items ? baseline.rejected.times + 1 : 1;
@@ -373,7 +412,7 @@ function finish(
 async function rebuild(ctx: PlayerContext, endpoint: string, params: Record<string, string>, key: string, baseline: Meta | null) {
   const dir = dirname(key);
   const name = key.slice(dir.length + 1);
-  const gen0 = gen(ctx.source.id);
+  const gen0 = gen(ctx.source.id, endpoint);
   const built = await buildFor(ctx, endpoint, params);
   const written = writeEntry(dir, name, built, { tee: false });
   const outcome = finish(ctx, endpoint, params, dir, name, await written.finished, baseline, gen0);

@@ -40,6 +40,9 @@ const req = (headers = {}) => new Request("http://x/player_api.php", { headers }
 const serve = (headers, params) => L.serveList(req(headers), ctx, "live-streams", params ?? {});
 // The client can finish reading before the file is saved (the save flushes after the stream ends): let it settle.
 const settle = () => new Promise((r) => setTimeout(r, 30));
+// A background rebuild is done within this; `plain` is a request that asks for the unpacked bytes.
+const rebuilt = () => new Promise((r) => setTimeout(r, 250));
+const plain = () => serve({ "accept-encoding": "identity" }).then(raw);
 const raw = async (res) => {
   const text = await res.text();
   await settle();
@@ -101,38 +104,23 @@ test("a change while building is not saved", async () => {
   assert.equal(next, want(), "the answer after the change reflects the change");
 });
 
-// A saved answer marked stale by a sync is still sent at once; the new one is built in the background.
-const rebuilt = () => new Promise((r) => setTimeout(r, 250));
-const plain = () => serve({ "accept-encoding": "identity" }).then(raw);
-
-test("after a provider sync (data), the saved answer is sent at once and an empty or much smaller build doesn't replace it", async () => {
+test("after a provider sync (data), an empty or much smaller build keeps the saved answer", async () => {
   items = ["a", "b", "c", "d", "e"];
   L.invalidateLists("src1", { loginId: "login1" });
-  const saved = await plain();
+  const saved = await serve({ "accept-encoding": "identity" }).then(raw);
   assert.equal(saved, want());
 
-  const stale = await serve({ "accept-encoding": "identity" });
   L.invalidateLists("src1", { data: true });
   items = [];
-  const during = await serve({ "accept-encoding": "identity" });
-  assert.equal(during.headers.get("x-list-cache"), "stale", "marked as being rebuilt");
-  assert.equal(await raw(during), saved, "the saved answer is sent while the empty one is built");
-  await rebuilt();
-  assert.equal(await plain(), saved, "empty build kept the saved answer");
-  assert.equal((await serve({ "accept-encoding": "identity" })).headers.get("x-list-cache"), "hit", "kept answer counts as fresh");
-  void stale;
+  assert.equal(await serve({ "accept-encoding": "identity" }).then(raw), saved, "empty build kept the saved answer");
 
-  items = ["a"];
-  for (const n of [1, 2]) {
-    L.invalidateLists("src1", { data: true });
-    assert.equal(await plain(), saved, `short build ${n} sends the saved answer`);
-    await rebuilt();
-    assert.equal(await plain(), saved, `1 of 5 items kept the saved answer (${n})`);
-  }
   L.invalidateLists("src1", { data: true });
-  assert.equal(await plain(), saved, "sent while the third identical build runs");
-  await rebuilt();
-  assert.equal(await plain(), JSON.stringify({ x: "a", cat: null }) + "\n", "third identical build is accepted");
+  items = ["a"];
+  assert.equal(await serve({ "accept-encoding": "identity" }).then(raw), saved, "1 of 5 items kept the saved answer");
+  L.invalidateLists("src1", { data: true });
+  assert.equal(await serve({ "accept-encoding": "identity" }).then(raw), saved, "second identical short build still kept");
+  L.invalidateLists("src1", { data: true });
+  assert.equal(await serve({ "accept-encoding": "identity" }).then(raw), JSON.stringify({ x: "a", cat: null }) + "\n", "third identical build is accepted");
 });
 
 test("a failed rebuild after a provider sync serves the saved answer", async () => {
@@ -164,19 +152,41 @@ test("different parameters are different saved answers", async () => {
   assert.equal(b, JSON.stringify({ x: "k", cat: "7" }) + "\n");
 });
 
-test("a change made inside a provider sync keeps the saved answer (data), outside one it drops it", async () => {
+test("a change made inside a provider sync keeps the saved answer as the baseline (data), a hard one still drops it", async () => {
   items = ["s1", "s2", "s3"];
   L.invalidateLists("src1", { loginId: "login1" });
   const saved = await plain();
   items = ["s1"];
   await L.asSync(async () => L.invalidateLists("src1")); // e.g. relinking custom lists during a sync
-  const during = await serve({ "accept-encoding": "identity" });
-  assert.equal(during.headers.get("x-list-cache"), "stale", "kept, and rebuilt in the background");
-  assert.equal(await raw(during), saved);
-  await rebuilt();
+  const after = await serve({ "accept-encoding": "identity" });
+  assert.equal(await raw(after), saved, "1 of 3 items is not enough to replace the saved answer");
   items = ["t1", "t2", "t3"];
   await L.asSync(async () => L.invalidateLists("src1", { hard: true })); // carry-over of hidden channels
   const hard = await serve({ "accept-encoding": "identity" });
   assert.equal(hard.headers.get("x-list-cache"), "miss", "a hard change in a sync still drops it");
   assert.equal(await raw(hard), want());
+});
+
+test("films and series: after a sync the saved list is sent at once while a new one is built; only some lists are dropped by an admin change", async () => {
+  const film = (headers = {}) => L.serveList(req(headers), ctx, "vod-streams", {});
+  const other = () => L.serveList(req({ "accept-encoding": "identity" }), ctx, "live-categories", {});
+  items = ["f1", "f2", "f3"];
+  L.invalidateLists("src1");
+  const saved = await film({ "accept-encoding": "identity" }).then(raw);
+  await other().then(raw);
+  slowMs = 100;
+  items = ["f1", "f2", "f3", "f4"];
+  L.invalidateLists("src1", { data: true, only: ["vod-streams"] });
+  const t0 = Date.now();
+  const during = await film({ "accept-encoding": "identity" });
+  assert.ok(Date.now() - t0 < 90, "answered without waiting for the build");
+  assert.equal(during.headers.get("x-list-cache"), "stale");
+  assert.equal(await raw(during), saved);
+  slowMs = 0;
+  await rebuilt();
+  assert.equal(await film({ "accept-encoding": "identity" }).then(raw), want(), "the new list is sent after the background build");
+  // an admin change to films only drops films, not the other saved lists
+  L.invalidateLists("src1", { only: ["vod-streams"] });
+  assert.equal((await film({ "accept-encoding": "identity" })).headers.get("x-list-cache"), "miss");
+  assert.equal((await other()).headers.get("x-list-cache"), "hit");
 });
