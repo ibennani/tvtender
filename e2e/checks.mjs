@@ -531,6 +531,8 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
   const tvPlay = (path) => admin.request.get(`${B}${path}`, { maxRedirects: 0 });
   // The fake provider's log of list requests ("get_vod_streams:11", "get_series:*", …); `clear` empties it after reading.
   const providerLists = async (clear = false) => (await fetch(`${PROV}/__lists${clear ? "?clear=1" : ""}`)).json();
+  // The playlists whose channel list the hub asked for (each channel sync gets there after its film and series categories).
+  const providerSyncs = async (clear = false) => (await fetch(`${PROV}/__syncs${clear ? "?clear=1" : ""}`)).json();
   // The film ids the hub asked get_vod_info for, since the last clear.
   const providerInfos = async (clear = false) => (await fetch(`${PROV}/__info${clear ? "?clear=1" : ""}`)).json();
   // Reads a TV's answer without keeping it. Returns its status, the bytes read, and the error if reading broke off.
@@ -928,6 +930,61 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await playlistVod(true);
     expect((await tvJson("get_vod_categories")).length === 2, "films not back with the playlist on");
     return "off and on again";
+  });
+  await step("Playlist films & series off: a channel sync asks for no film or series categories; on again reads them at once", async () => {
+    await playlistVod(false);
+    try {
+      await providerLists(true);
+      await providerSyncs(true);
+      await page.goto(`${B}/admin/sources/${alice}`);
+      await page.click('button:has-text("Sync channels now")');
+      await until(async () => (await providerSyncs()).includes("alice"), "the sync didn't reach the channel list", 60_000);
+      const asked = (await providerLists(true)).filter((c) => /categories$|categories:/.test(c));
+      expect(asked.length === 0, `film or series categories asked with the switch off: ${asked.join(", ")}`);
+    } finally {
+      await playlistVod(true);
+    }
+    const read = await providerLists(true);
+    expect(read.includes("get_vod_categories:*") && read.includes("get_series_categories:*"), `switching on didn't read both lists at once: ${read.join(", ")}`);
+    return "sync with the switch off: no category request; switching on: both lists read";
+  });
+  await step("A film or series category list that doesn't parse doesn't mark the playlist's mirror Failing", async () => {
+    // Switching on reads both category lists at once, and nothing after it reads a channel list that would clear a
+    // failure: so a broken answer here is what the mirror would show, if the category calls wrote its health.
+    await playlistVod(false);
+    await fetch(`${PROV}/__badcats?on=1`);
+    try {
+      await providerLists(true);
+      await playlistVod(true);
+      const asked = await providerLists(true);
+      expect(asked.includes("get_vod_categories:*") && asked.includes("get_series_categories:*"), `the category lists weren't asked: ${asked.join(", ")}`);
+      await page.goto(`${B}/admin/sources/${alice}`);
+      const failing = await page.locator("span.status.error", { hasText: "Failing" }).count();
+      expect(failing === 0, `${failing} server address(es) marked Failing after a broken category answer`);
+    } finally {
+      await fetch(`${PROV}/__badcats?on=0`);
+    }
+    return "both category lists answered broken; no server address marked Failing";
+  });
+  await step("A series whose info has no category is filed under its list's category, so its episodes play", async () => {
+    // Show Three (6003) is in category 22; its info comes without category_id, so only the series list says where it is.
+    await page.goto(`${B}/admin/sources/${alice}/vod?kind=series`);
+    await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Show")').click();
+    await until(async () => (await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Hide")').count()) === 1, "series comedy not shown");
+    try {
+      const list = await tvJson("get_series", "&category_id=22");
+      expect(list.some((x) => String(x.series_id) === "6003"), "Show Three not in its category's list");
+      const info = await tvJson("get_series_info", "&series_id=6003");
+      expect(Object.keys(info.info ?? {}).length > 0, "Show Three's info came back empty without its category");
+      expect(JSON.stringify(info.episodes ?? {}).includes('"9201"'), "Show Three's episode is missing from its info");
+      const play = await tvPlay(`/series/${living.username}/${living.password}/9201.mkv`);
+      expect(play.status() === 302 && (play.headers()["location"] ?? "").startsWith(`${PROV}/series/alice/pw1/9201.mkv`), `episode 9201 -> ${play.status()}`);
+    } finally {
+      await page.goto(`${B}/admin/sources/${alice}/vod?kind=series`);
+      await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Hide")').click();
+      await until(async () => (await page.locator("tr", { hasText: "UK| SERIES COMEDY" }).locator('button:has-text("Show")').count()) === 1, "series comedy not hidden again");
+    }
+    return "info without category filed under 22 from the list; episode redirects";
   });
 
   await step("Own channel list for a player: pick, group, order, export and load back", async () => {
