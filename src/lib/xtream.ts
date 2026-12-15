@@ -8,6 +8,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import StreamArray from "stream-json/streamers/StreamArray";
 import { decryptSecret } from "./crypto";
 import { db } from "./db";
+import { addressSecrets, redactLogin } from "./redact";
 import { safeJsonOptions } from "./safe-json";
 
 // Xtream Codes "player_api.php" client. Video is never fetched here: only account info,
@@ -97,24 +98,40 @@ function describe(err: unknown): string {
   return String(err);
 }
 
+/** What a provider error must not show: the login and every server address of the source. */
+function loginSecrets(source: SourceWithUrls, password: string) {
+  return [source.username, password, ...addressSecrets(source.urls.map((u) => u.url))];
+}
+
 /**
  * Runs `fn` against each base URL until one succeeds, recording per-URL health.
  * Credential errors are not retried on other mirrors: they share one account.
  */
-async function withFailover<T>(source: SourceWithUrls, fn: (base: string, user: string, pass: string) => Promise<T>) {
+type FailoverOptions = {
+  /** Off for VOD calls: a failing list must not mark the mirror as down for live TV. */
+  recordHealth?: boolean;
+};
+
+async function withFailover<T>(
+  source: SourceWithUrls,
+  fn: (base: string, user: string, pass: string) => Promise<T>,
+  { recordHealth = true }: FailoverOptions = {},
+) {
   if (source.urls.length === 0) throw new XtreamError("No server URLs configured");
   const password = decryptSecret(source.passwordEnc);
+  const secrets = loginSecrets(source, password);
   const errors: string[] = [];
 
   for (const u of orderedUrls(source)) {
     try {
       const result = await fn(u.url, source.username, password);
-      await db.sourceUrl.update({ where: { id: u.id }, data: { lastOkAt: new Date(), lastError: null } });
+      if (recordHealth) await db.sourceUrl.update({ where: { id: u.id }, data: { lastOkAt: new Date(), lastError: null } });
       return { result, baseUrl: u.url };
     } catch (err) {
-      const msg = describe(err);
-      errors.push(`${u.url}: ${msg}`);
-      await db.sourceUrl.update({ where: { id: u.id }, data: { lastError: msg.slice(0, 300) } });
+      // The address is left out: the failure is stored on the mirror's row and shown there.
+      const msg = redactLogin(describe(err), secrets);
+      errors.push(msg);
+      if (recordHealth) await db.sourceUrl.update({ where: { id: u.id }, data: { lastError: msg.slice(0, 300) } });
       if (err instanceof XtreamError) throw err;
     }
   }
@@ -188,12 +205,21 @@ export async function providerApiJson(source: SourceWithUrls, params: Record<str
   return withFailover(source, async (base, user, pass) => getJson(apiUrl(base, user, pass, params)));
 }
 
-export async function getLiveCategories(source: SourceWithUrls) {
-  return withFailover(source, async (base, user, pass) => {
-    const data = await getJson(apiUrl(base, user, pass, { action: "get_live_categories" }));
-    if (!Array.isArray(data)) throw new Error("unexpected categories response");
-    return data as XtreamCategory[];
-  });
+/** A category list from player_api.php: get_live_categories, get_vod_categories or get_series_categories. */
+export async function getCategories(source: SourceWithUrls, action: string, options: FailoverOptions = {}) {
+  return withFailover(
+    source,
+    async (base, user, pass) => {
+      const data = await getJson(apiUrl(base, user, pass, { action }));
+      if (!Array.isArray(data)) throw new Error("unexpected categories response");
+      return data as XtreamCategory[];
+    },
+    options,
+  );
+}
+
+export function getLiveCategories(source: SourceWithUrls) {
+  return getCategories(source, "get_live_categories");
 }
 
 /**
@@ -242,9 +268,8 @@ export async function streamLiveStreams(source: SourceWithUrls, onItem: (item: X
         count++;
       }
     } catch (err) {
-      throw new XtreamError(
-        count > 0 ? `Channel list was cut off after ${count} items: ${describe(err)}` : `Channel list is not valid JSON: ${describe(err)}`,
-      );
+      const detail = redactLogin(describe(err), loginSecrets(source, decryptSecret(source.passwordEnc)));
+      throw new XtreamError(count > 0 ? `Channel list was cut off after ${count} items: ${detail}` : `Channel list is not valid JSON: ${detail}`);
     }
     if (count === 0) throw new XtreamError("provider returned an empty channel list");
     return count;
