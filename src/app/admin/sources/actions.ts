@@ -165,6 +165,8 @@ export async function updateSource(formData: FormData) {
   const username = String(formData.get("username") ?? "").trim();
   const password = String(formData.get("password") ?? "");
   const enabled = formData.get("enabled") === "on";
+  const newVod = formData.get("newVodCategories");
+  const vodHideNewCategories = newVod === "hidden" ? true : newVod === "visible" ? false : undefined;
   const parsed = parseUrlList(String(formData.get("urls") ?? ""));
   if (parsed.urls.length === 0) redirect(`/admin/sources/${id}/settings?error=urls`);
 
@@ -181,6 +183,7 @@ export async function updateSource(formData: FormData) {
         ...(password ? { passwordEnc: encryptSecret(password) } : {}),
         enabled,
         syncEveryHours,
+        vodHideNewCategories,
       },
     }),
     db.sourceUrl.deleteMany({ where: { sourceId: id, url: { notIn: parsed.urls } } }),
@@ -190,7 +193,7 @@ export async function updateSource(formData: FormData) {
         : db.sourceUrl.create({ data: { sourceId: id, url, priority } }),
     ),
   ]);
-  await audit(admin.userId, "source.update", id, { urls: parsed.urls.length, passwordChanged: !!password, enabled, syncEveryHours });
+  await audit(admin.userId, "source.update", id, { urls: parsed.urls.length, passwordChanged: !!password, enabled, syncEveryHours, vodHideNewCategories });
   redirect(`/admin/sources/${id}/settings?ok=saved`);
 }
 

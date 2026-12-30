@@ -1,5 +1,5 @@
 // Playlist → Films & series: which film and series categories the TVs see. New categories start hidden, so
-// nothing shows until an admin picks it. The titles themselves are never stored (see src/lib/vod.ts).
+// nothing shows until an admin picks it (the Settings tab can make them start visible). The titles themselves are never stored (see src/lib/vod.ts).
 // The tab's own page: one back link (the header's "Playlists"), and the Films/Series picker below it.
 import Link from "next/link";
 import { Search } from "lucide-react";
@@ -23,7 +23,7 @@ export default async function VodPicker({
   const { id } = await params;
   const { kind: kindParam, q = "", n, done } = await searchParams;
 
-  const source = await db.source.findUnique({ where: { id }, select: { id: true, type: true, vodEnabled: true } });
+  const source = await db.source.findUnique({ where: { id }, select: { id: true, type: true, vodEnabled: true, vodHideNewCategories: true } });
   if (!source || source.type !== "XTREAM") notFound();
   const series = kindParam === "series";
   const kind = series ? "SERIES" : "FILM";
@@ -60,7 +60,7 @@ export default async function VodPicker({
       )}
       <p className="muted">
         Only the categories you show are offered to TVs. Titles stay with the provider and play straight from it. New
-        categories start hidden.
+        categories start {source.vodHideNewCategories ? "hidden" : "visible"} (<Link href={`/admin/sources/${id}/settings`}>change</Link>).
       </p>
 
       <div className="card list-card">

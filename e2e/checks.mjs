@@ -1206,6 +1206,61 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     }
     return "both category lists answered broken; no server address marked Failing";
   });
+  await step("New movie & series categories start hidden; set to visible on the Settings tab, the next new ones reach the TV and known ones keep their choice", async () => {
+    const select = page.locator('select[name="newVodCategories"]');
+    const save = async (value) => {
+      await page.goto(`${B}/admin/sources/${alice}/settings`);
+      await select.selectOption(value);
+      await Promise.all([page.waitForURL(/ok=saved/), page.getByRole("button", { name: "Save", exact: true }).click()]);
+      await page.goto(`${B}/admin/sources/${alice}/settings`);
+      expect((await select.inputValue()) === value, `setting after saving ${value}: ${await select.inputValue()}`);
+    };
+    const newOnes = (on) => fetch(`${PROV}/__newvod?on=${on ? 1 : 0}`);
+    // A finished sync drops categories the provider no longer lists, and stores new ones.
+    const picker = async (kind, name) => {
+      await page.goto(`${B}/admin/sources/${alice}/vod?kind=${kind}`);
+      const row = page.locator("tr", { hasText: name });
+      return (await row.count()) === 0 ? "gone" : (await row.locator('button:has-text("Hide")').count()) === 1 ? "visible" : "hidden";
+    };
+    const syncUntil = async (want) => {
+      await page.goto(`${B}/admin/sources/${alice}`);
+      await page.click('button:has-text("Sync channels now")');
+      await until(async () => (await picker("films", "US| MOVIES NEW")) === want && (await picker("series", "US| SERIES NEW")) === want, `new categories aren't ${want} after a sync`, 60_000);
+    };
+    const tvHas = async () => [
+      names(await tvJson("get_vod_categories")).includes("US| MOVIES NEW"),
+      names(await tvJson("get_series_categories")).includes("US| SERIES NEW"),
+    ];
+    const known = async () => JSON.stringify([names(await tvJson("get_vod_categories")), names(await tvJson("get_series_categories"))]);
+    const before = await known();
+    await page.goto(`${B}/admin/sources/${alice}/settings`);
+    expect((await select.inputValue()) === "hidden", "hidden isn't the default");
+    try {
+      await newOnes(true);
+      await syncUntil("hidden");
+      expect((await known()) === before, "a new category reached the TV while they start hidden");
+      await save("visible");
+      await shot("02h-new-vod-categories");
+      expect((await picker("films", "US| MOVIES NEW")) === "hidden", "changing the setting showed a known category");
+      expect(/New categories start visible/.test(await text()), "the Movies & series tab still says new ones start hidden");
+      // Known ones keep their choice through a sync; gone and back again, they are new.
+      await newOnes(false);
+      await syncUntil("gone");
+      await newOnes(true);
+      await syncUntil("visible");
+      expect((await tvHas()).every(Boolean), `the TV's lists: ${await known()}`);
+      expect((await picker("films", "UK| MOVIES DRAMA")) === "hidden", "a hidden category became visible");
+      // An M3U playlist has no movies or series, so no setting either.
+      await page.goto(`${B}/admin/sources/${plain}/settings`);
+      expect((await select.count()) === 0, "the setting shows on an M3U playlist");
+    } finally {
+      await newOnes(false);
+      await save("hidden");
+      await syncUntil("gone");
+    }
+    expect((await known()) === before, "the TV's categories aren't back as they were");
+    return "hidden by default, visible when set, known categories unchanged";
+  });
   await step("A series whose info has no category is filed under its list's category, so its episodes play", async () => {
     // Show Three (6003) is in category 22; its info comes without category_id, so only the series list says where it is.
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=series`);
