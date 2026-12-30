@@ -1,4 +1,4 @@
-// Playlist → Settings: name, login or URL, sync interval, notes, enabled, and deleting the playlist.
+// Playlist → Settings: name, login or URL, sync interval, new movie & series categories, notes, enabled, and deleting the playlist.
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { countFixes } from "@/lib/carry-fixes";
@@ -81,6 +81,15 @@ export default async function SourceSettings({
                   ))}
                 </select>
               </label>
+              {!isM3u && (
+                <label>
+                  New movie &amp; series categories
+                  <select name="newVodCategories" defaultValue={source.vodHideNewCategories ? "hidden" : "visible"}>
+                    <option value="hidden">start hidden (standard)</option>
+                    <option value="visible">start visible</option>
+                  </select>
+                </label>
+              )}
             </div>
             <div className="edit-grid pair">
               {isM3u ? (

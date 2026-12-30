@@ -97,6 +97,8 @@ let activeCons = 0;
 let vodFails = false;
 // Category lists that don't parse (GET /__badcats?on=1): the provider answers 200 with an object, not a list.
 let vodCatsBroken = false;
+// One more film and one more series category (GET /__newvod?on=1), as when a provider adds some.
+let vodCatsNew = false;
 let ntfyLog = [];
 let ntfyFails = false;
 // Only the first 3 channels are listed (GET /__short?on=1), like a provider with a hiccup.
@@ -223,7 +225,11 @@ export function startProvider(port) {
       if (action === "get_vod_categories" || action === "get_series_categories") {
         listLog.push(`${action}:*`);
         if (vodCatsBroken) return res.end(`{"error":"list not available"}`);
-        return res.end(JSON.stringify(action === "get_vod_categories" ? vodCats : seriesCats));
+        return res.end(JSON.stringify(
+          action === "get_vod_categories"
+            ? [...vodCats, ...(vodCatsNew ? [{ category_id: "320", category_name: "US| MOVIES NEW" }] : [])]
+            : [...seriesCats, ...(vodCatsNew ? [{ category_id: "24", category_name: "US| SERIES NEW" }] : [])],
+        ));
       }
       if (action === "get_vod_streams") {
         const cat = u.searchParams.get("category_id");
@@ -285,6 +291,10 @@ export function startProvider(port) {
     }
     if (u.pathname === "/__fail") {
       vodFails = u.searchParams.get("on") === "1";
+      return res.end("ok");
+    }
+    if (u.pathname === "/__newvod") {
+      vodCatsNew = u.searchParams.get("on") === "1";
       return res.end("ok");
     }
     if (u.pathname === "/__badcats") {
