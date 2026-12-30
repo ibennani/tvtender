@@ -2302,7 +2302,7 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     await openWords();
     await page.getByLabel("Ignore words, one per line").fill("BACKUP\nNews\n★\nbackup");
     await Promise.all([page.waitForURL(/ok=guide/), save()]);
-    expect(/BACKUP · 0 channels/.test(await innerTextOf(words.locator("summary"))), "no count beside Ignore words");
+    await until(async () => /BACKUP · 0 channels/.test(await innerTextOf(words.locator("summary"))), "no count beside Ignore words");
     await openWords();
     const table = await words.locator("table").innerText();
     // On phones each count says " channels" (the table has no header row there).
