@@ -783,6 +783,15 @@ export async function runChecks({ base: B, provider: PROV, shotsDir: SHOTS, chan
     expect(asked.length === 0, `the provider was asked for a list with nothing shown: ${asked.join(", ")}`);
     return "on for playlist and TV, all categories hidden; no provider list request";
   });
+  await step("Movies & series: the New categories choice is saved, and hidden is the default", async () => {
+    await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
+    expect((await inputValueOf(page.getByLabel("New categories"))) === "hidden", "default isn't hidden");
+    await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), page.getByLabel("New categories").selectOption("visible")]);
+    await until(async () => (await page.reload(), (await inputValueOf(page.getByLabel("New categories"))) === "visible"), "setting not saved");
+    await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), page.getByLabel("New categories").selectOption("hidden")]);
+    await until(async () => (await page.reload(), (await inputValueOf(page.getByLabel("New categories"))) === "hidden"), "setting not put back");
+    return "visible saved, back to hidden";
+  });
   await step("Picker: show action films, the big list and an action series; the other categories stay hidden", async () => {
     await page.goto(`${B}/admin/sources/${alice}/vod?kind=films`);
     for (const name of ["US| MOVIES ACTION", "US| MOVIES BIG"]) {

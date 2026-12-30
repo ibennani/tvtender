@@ -49,6 +49,14 @@ export async function setAllPlayersVod(formData: FormData) {
   redirect(str(formData, "back") === "players" ? `/admin/sources/${sourceId}/players?ok=vodAll` : `/admin/sources/${sourceId}?ok=vodAll#films`);
 }
 
+/** Movies & series → "New categories": whether categories that first appear in a sync start hidden (the default) or shown. */
+export async function setVodNewCategories(formData: FormData) {
+  await requireAdmin();
+  const sourceId = str(formData, "sourceId");
+  await db.source.update({ where: { id: sourceId }, data: { vodHideNewCategories: str(formData, "value") !== "visible" } });
+  revalidatePath(`/admin/sources/${sourceId}/vod`);
+}
+
 /** One film or series category shown or hidden, from the picker. */
 export async function toggleVodCategory(formData: FormData) {
   await requireAdmin();

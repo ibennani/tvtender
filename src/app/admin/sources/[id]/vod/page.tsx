@@ -1,16 +1,18 @@
-// Playlist → Films & series: which film and series categories the TVs see. New categories start hidden, so
-// nothing shows until an admin picks it. The titles themselves are never stored (see src/lib/vod.ts).
+// Playlist → Films & series: which film and series categories the TVs see. New categories start hidden by
+// default, so nothing shows until an admin picks it; the "New categories" select can make them start shown.
+// The titles themselves are never stored (see src/lib/vod.ts).
 // The tab's own page: one back link (the header's "Playlists"), and the Films/Series picker below it.
 import Link from "next/link";
 import { Search } from "lucide-react";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { MessageBar } from "@/components/MessageBar";
 import { Status } from "@/components/Status";
 import { SubmitButton } from "@/components/SubmitButton";
 import { SourceHeader } from "../SourceHeader";
-import { setVodCategoriesHidden, toggleVodCategory } from "../../vod-actions";
+import { setVodCategoriesHidden, setVodNewCategories, toggleVodCategory } from "../../vod-actions";
 
 export default async function VodPicker({
   params,
@@ -23,7 +25,10 @@ export default async function VodPicker({
   const { id } = await params;
   const { kind: kindParam, q = "", n, done } = await searchParams;
 
-  const source = await db.source.findUnique({ where: { id }, select: { id: true, type: true, vodEnabled: true } });
+  const source = await db.source.findUnique({
+    where: { id },
+    select: { id: true, type: true, vodEnabled: true, vodHideNewCategories: true },
+  });
   if (!source || source.type !== "XTREAM") notFound();
   const series = kindParam === "series";
   const kind = series ? "SERIES" : "FILM";
@@ -58,10 +63,24 @@ export default async function VodPicker({
           Nothing here reaches a TV until you turn them on for the playlist on its page, and for each player.
         </MessageBar>
       )}
-      <p className="muted">
-        Only the categories you show are offered to TVs. Titles stay with the provider and play straight from it. New
-        categories start hidden.
-      </p>
+      <div className="tab-head">
+        <p className="muted">
+          Only the categories you show are offered to TVs. Titles stay with the provider and play straight from it.
+        </p>
+        <form action={setVodNewCategories} className="inline-form meta">
+          <input type="hidden" name="sourceId" value={id} />
+          <span>New categories</span>
+          <AutoSubmitSelect
+            name="value"
+            value={source.vodHideNewCategories ? "hidden" : "visible"}
+            label="New categories"
+            options={[
+              { value: "hidden", label: "start hidden" },
+              { value: "visible", label: "start visible" },
+            ]}
+          />
+        </form>
+      </div>
 
       <div className="card list-card">
         <div className="list-bar">
