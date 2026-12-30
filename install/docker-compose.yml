@@ -44,6 +44,8 @@ services:
     volumes:
       # Requests to the applier (below) and its answers. The app has no Docker access of its own.
       - control:/control
+      # Saved player lists: safe to delete, they are built again.
+      - cache:/cache
     mem_limit: 448m
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -170,3 +172,4 @@ volumes:
   db:
   caddy:
   control:
+  cache:

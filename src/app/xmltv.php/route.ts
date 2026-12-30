@@ -3,9 +3,10 @@
 // player_api.php / get.php hand out. Until then it redirects to the provider's own xmltv.php.
 import { decryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
-import { hasStoredGuide, xmltvResponse } from "@/lib/epg/serve";
+import { hasStoredGuide } from "@/lib/epg/serve";
 import { recordDownload } from "@/lib/activity";
-import { authenticatePlayer, loginProblemResponse, noStore, playerChannelWhere } from "@/lib/player";
+import { serveList } from "@/lib/list-cache";
+import { authenticatePlayer, loginProblemResponse, noStore } from "@/lib/player";
 import { bestBaseUrl } from "@/lib/xtream";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export async function GET(req: Request) {
   if (typeof ctx === "string") return loginProblemResponse(ctx);
   recordDownload(req, ctx.login.id, "GUIDE");
 
-  if (await hasStoredGuide(ctx.source.id)) return xmltvResponse(ctx.source.id, noStore(), ctx.source.preferFreeLogos, playerChannelWhere(ctx), params.get("tidy") === "1");
+  if (await hasStoredGuide(ctx.source.id)) return serveList(req, ctx, "xmltv", params.get("tidy") === "1" ? { tidy: "1" } : {});
 
   if (ctx.source.type === "M3U") {
     // Not refreshed yet: send players to the playlist's own guide link if it had one.

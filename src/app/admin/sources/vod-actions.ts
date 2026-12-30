@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { invalidateLists, VOD_LISTS } from "@/lib/list-cache";
 import { refreshVodCategories } from "@/lib/vod";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -18,6 +19,7 @@ export async function setVodEnabled(formData: FormData) {
   // Only Xtream playlists have films and series; a plain M3U playlist has no API behind it.
   if (source.type !== "XTREAM") redirect(`/admin/sources/${sourceId}?error=vodtype#films`);
   await db.source.update({ where: { id: sourceId }, data: { vodEnabled: on } });
+  invalidateLists(sourceId, { only: VOD_LISTS });
   await audit(admin.userId, "source.vodEnabled", sourceId, { on });
   // The picker shouldn't wait for the next channel sync: read the lists now. A list that fails is retried by the next sync.
   if (on) await refreshVodCategories(sourceId).catch((err) => console.error("[vod] categories after switch on:", err));
@@ -33,6 +35,7 @@ export async function setPlayerVod(formData: FormData) {
   const sourceId = str(formData, "sourceId");
   const on = formData.get("on") === "1";
   await db.playerLogin.update({ where: { id }, data: { vodEnabled: on } });
+  invalidateLists(sourceId, { loginId: id, only: VOD_LISTS });
   await audit(admin.userId, "player_login.vodEnabled", id, { on });
   revalidatePath(`/admin/sources/${sourceId}/players`);
   revalidatePath(`/admin/sources/${sourceId}`);
@@ -43,6 +46,7 @@ export async function setAllPlayersVod(formData: FormData) {
   const admin = await requireAdmin();
   const sourceId = str(formData, "sourceId");
   const res = await db.playerLogin.updateMany({ where: { sourceId, revokedAt: null, vodEnabled: false }, data: { vodEnabled: true } });
+  invalidateLists(sourceId, { only: VOD_LISTS });
   await audit(admin.userId, "player_login.vodEnabled", sourceId, { on: true, all: true, count: res.count });
   revalidatePath(`/admin/sources/${sourceId}/players`);
   revalidatePath(`/admin/sources/${sourceId}`);
@@ -55,6 +59,7 @@ export async function toggleVodCategory(formData: FormData) {
   const id = str(formData, "id");
   const cat = await db.vodCategory.findUniqueOrThrow({ where: { id } });
   await db.vodCategory.update({ where: { id }, data: { hidden: !cat.hidden } });
+  invalidateLists(cat.sourceId, { only: VOD_LISTS });
   revalidatePath(`/admin/sources/${cat.sourceId}/vod`);
 }
 
@@ -79,6 +84,7 @@ export async function setVodCategoriesHidden(formData: FormData) {
     },
     data: { hidden },
   });
+  invalidateLists(sourceId, { only: VOD_LISTS });
   await audit(admin.userId, "vod.categories", sourceId, { kind, hidden, count: res.count, search: q.slice(0, 100) });
   revalidatePath(`/admin/sources/${sourceId}/vod`);
   const params = new URLSearchParams({ kind: series ? "series" : "films", n: String(res.count), done: hidden ? "hidden" : "shown" });

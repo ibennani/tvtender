@@ -17,6 +17,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { db, refreshStats } from "../db";
+import { asSync, invalidateAllLists, invalidateLists } from "../list-cache";
 import { refreshLogos } from "../logos";
 import { visibleChannelWhere } from "../player";
 import { withCategory } from "../with-category";
@@ -293,7 +294,9 @@ async function matchSource(sourceId: string, startedAt: Date, note: string): Pro
 }
 
 /** Full refresh of every feed and every source. Concurrent calls queue one re-run. */
-export async function refreshGuides(): Promise<void> {
+export const refreshGuides = (): Promise<void> => asSync(refreshGuidesNow); // list changes made meanwhile are data changes (list-cache.ts)
+
+async function refreshGuidesNow(): Promise<void> {
   if (running) {
     rerun = true;
     return;
@@ -416,6 +419,8 @@ export async function refreshGuides(): Promise<void> {
     console.error("[guide] refresh failed:", err);
   } finally {
     clearInterval(sampler);
+    // Guide matches, programmes (old ones are dropped every run) and logos: the channel lists and the XMLTV guide.
+    invalidateAllLists({ data: true, only: ["xmltv", "live-streams"] });
     running = false;
     progress = "";
     lastRunAt = Date.now();
@@ -497,6 +502,7 @@ async function quickRefresh(sourceIds: string[]): Promise<boolean> {
   } catch (err) {
     console.error("[guide] quick update failed:", err);
   } finally {
+    for (const id of sourceIds) invalidateLists(id, { data: true, only: ["xmltv", "live-streams"] });
     running = false;
     progress = "";
     if (rerun) {

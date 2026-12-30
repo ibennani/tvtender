@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { invalidateAllLists } from "@/lib/list-cache";
 import { PRO_TEAM_LEAGUES, teamOptions } from "@/lib/team-logos";
 
 const VALID = new Set(PRO_TEAM_LEAGUES.flatMap((l) => teamOptions(l).map((t) => t.id)));
@@ -17,6 +18,7 @@ export async function saveSportsSettings(formData: FormData) {
     favoriteTeams: [...new Set(formData.getAll("team").map(String))].filter((t) => VALID.has(t)),
   };
   await db.sportsSettings.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
+  invalidateAllLists({ only: ["xmltv"] }); // the event guide can take its times from the sports schedule
   await audit(admin.userId, "sports.settings", undefined, data);
   revalidatePath("/admin/sports");
   const source = String(formData.get("source") ?? "");

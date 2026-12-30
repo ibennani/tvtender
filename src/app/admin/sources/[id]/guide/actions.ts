@@ -5,11 +5,13 @@ import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { requestGuideRefresh } from "@/lib/epg/refresh";
+import { invalidateLists, LIVE_LISTS } from "@/lib/list-cache";
 
 /** Hides one channel from the playlist's TVs, or shows it again. Syncs keep the choice. */
 async function save(id: string, hidden: boolean): Promise<string> {
   const admin = await requireAdmin();
   const channel = await db.channel.update({ where: { id }, data: { hidden }, select: { sourceId: true, name: true } });
+  invalidateLists(channel.sourceId, { only: LIVE_LISTS });
   // Hidden channels get no guide, so one that's back needs its programs loaded.
   if (!hidden) await requestGuideRefresh(channel.sourceId);
   await audit(admin.userId, hidden ? "channel.hide" : "channel.show", id, { name: channel.name });

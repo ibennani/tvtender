@@ -4,6 +4,7 @@
 // so "US: CNN HD" carries to "|US| CNN FHD". Only blanks are filled: anything already set on the new
 // playlist stays. If the new playlist's channels are still loading, the fixes wait on the playlist
 // (Source.pendingFixes) and are applied when its sync finishes, even if the old playlist is gone.
+import { invalidateLists } from "./list-cache";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { channelCountry, keyOf, splitPrefix, words } from "./epg/match";
@@ -134,6 +135,7 @@ async function apply(targetId: string, snap: Snapshot): Promise<Carried> {
     if (ids.length) out.hiddenCats = (await db.category.updateMany({ where: { id: { in: ids } }, data: { hidden: true } })).count;
   }
 
+  if (total(out)) invalidateLists(targetId, { hard: true }); // hides channels: the old list must not be sent
   if (out.guide || out.hiddenChannels || out.hiddenCats || out.names) await requestGuideRefresh(targetId);
   return out;
 }

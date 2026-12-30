@@ -1,6 +1,7 @@
 "use server";
 
 // Per-channel logo choice and the per-source "prefer free logos" setting. Logos are URLs only.
+import { invalidateLists } from "@/lib/list-cache";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
@@ -41,6 +42,7 @@ export async function setChannelLogo(formData: FormData) {
     override = url;
   }
   await db.channel.update({ where: { id: channel.id }, data: { logoOverride: override } });
+  invalidateLists(channel.sourceId);
   await audit(admin.userId, "channel.logo", channel.id, { name: channel.name, logo: override ?? "auto" });
   revalidatePath(`/admin/sources/${channel.sourceId}/logos`);
   redirect(backTo(channel.sourceId, back));
@@ -51,6 +53,7 @@ export async function setPreferFreeLogos(formData: FormData) {
   const id = str(formData, "sourceId");
   const on = str(formData, "on") === "1";
   await db.source.update({ where: { id }, data: { preferFreeLogos: on } });
+  invalidateLists(id);
   await audit(admin.userId, "source.preferFreeLogos", id, { on });
   revalidatePath(`/admin/sources/${id}/logos`);
   redirect(backTo(id, str(formData, "back")));
