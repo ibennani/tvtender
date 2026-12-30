@@ -9,6 +9,7 @@ import { decryptSecret, encryptSecret } from "./crypto";
 import { db, refreshStats } from "./db";
 import { downloadTo } from "./epg/xmltv";
 import { addressSecrets, redactLogin } from "./redact";
+import { asSync, invalidateLists, LIVE_LISTS } from "./list-cache";
 import { syncIsDue } from "./sync-interval";
 import { PlaylistError, readPlaylist, streamIdFor, type PlaylistEntry } from "./m3u";
 import {
@@ -559,7 +560,10 @@ async function syncPlaylist(
  * missing: then nothing changes until the list is back, an admin accepts it (`acceptShort`), or it stayed that way
  * for SHORT_LIST_MS.
  */
-export async function syncChannels(sourceId: string, acceptShort = false): Promise<void> {
+// List changes made while a sync runs count as data changes for the saved player lists (list-cache.ts).
+export const syncChannels = (sourceId: string, acceptShort = false): Promise<void> => asSync(() => syncChannelsNow(sourceId, acceptShort));
+
+async function syncChannelsNow(sourceId: string, acceptShort: boolean): Promise<void> {
   if (running.has(sourceId)) return;
   running.add(sourceId);
   let log: { id: string };
@@ -641,6 +645,7 @@ export async function syncChannels(sourceId: string, acceptShort = false): Promi
     } else await db.source.update({ where: { id: sourceId }, data: { lastError: message, lastCheckedAt: new Date() } }).catch(() => {});
     console.error(`[sync] source ${sourceId} failed: ${message}`);
   } finally {
+    invalidateLists(sourceId, { data: true, only: LIVE_LISTS }); // channels and guide changed: rebuilt before the next answer
     running.delete(sourceId);
     if (again.delete(sourceId)) startChannelSync(sourceId);
   }

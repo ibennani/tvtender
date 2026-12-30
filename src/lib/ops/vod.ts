@@ -3,6 +3,7 @@
 import type { VodKind } from "@prisma/client";
 import { audit } from "../audit";
 import { db } from "../db";
+import { VOD_LISTS, invalidateLists } from "../list-cache";
 import { refreshVodCategories } from "../vod";
 import type { Via } from "./players";
 
@@ -14,6 +15,7 @@ export async function setSourceVod(actorId: string, sourceId: string, on: boolea
   if (!source) return { error: "not_found" } as const;
   if (source.type !== "XTREAM") return { error: "not_xtream" } as const;
   await db.source.update({ where: { id: sourceId }, data: { vodEnabled: on } });
+  invalidateLists(sourceId, { only: VOD_LISTS });
   await audit(actorId, "source.vodEnabled", sourceId, { on, ...meta(via) });
   // The picker shouldn't wait for the next channel sync: read the lists now. A list that fails is retried by the next sync.
   if (on) await refreshVodCategories(sourceId).catch((err) => console.error("[vod] categories after switch on:", err));
@@ -22,7 +24,8 @@ export async function setSourceVod(actorId: string, sourceId: string, on: boolea
 
 /** A player's own Films & series switch. Players also need the playlist's switch on. */
 export async function setPlayerVod(actorId: string, loginId: string, on: boolean, via?: Via) {
-  await db.playerLogin.update({ where: { id: loginId }, data: { vodEnabled: on } });
+  const login = await db.playerLogin.update({ where: { id: loginId }, data: { vodEnabled: on } });
+  invalidateLists(login.sourceId, { loginId, only: VOD_LISTS });
   await audit(actorId, "player_login.vodEnabled", loginId, { on, ...meta(via) });
   return { ok: true as const };
 }
@@ -48,6 +51,7 @@ export async function setVodCategoriesHidden(
     },
     data: { hidden: input.hidden },
   });
+  invalidateLists(input.sourceId, { only: VOD_LISTS });
   await audit(actorId, "vod.categories", input.sourceId, {
     kind: input.kind,
     hidden: input.hidden,

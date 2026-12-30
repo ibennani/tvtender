@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { invalidateLists, VOD_LISTS } from "@/lib/list-cache";
 import { setPlayerVod as setPlayerVodOp, setSourceVod, setVodCategoriesHidden as setVodCategoriesHiddenOp } from "@/lib/ops/vod";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -41,6 +42,7 @@ export async function setAllPlayersVod(formData: FormData) {
   const admin = await requireAdmin();
   const sourceId = str(formData, "sourceId");
   const res = await db.playerLogin.updateMany({ where: { sourceId, revokedAt: null, vodEnabled: false }, data: { vodEnabled: true } });
+  invalidateLists(sourceId, { only: VOD_LISTS });
   await audit(admin.userId, "player_login.vodEnabled", sourceId, { on: true, all: true, count: res.count });
   revalidatePath(`/admin/sources/${sourceId}/players`);
   revalidatePath(`/admin/sources/${sourceId}`);
@@ -53,6 +55,7 @@ export async function toggleVodCategory(formData: FormData) {
   const id = str(formData, "id");
   const cat = await db.vodCategory.findUniqueOrThrow({ where: { id } });
   await db.vodCategory.update({ where: { id }, data: { hidden: !cat.hidden } });
+  invalidateLists(cat.sourceId, { only: VOD_LISTS });
   revalidatePath(`/admin/sources/${cat.sourceId}/vod`);
 }
 
